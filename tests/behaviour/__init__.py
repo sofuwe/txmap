@@ -15,8 +15,9 @@ Read the files in pipeline order:
   2. test_train.py      labels                      -> model file
   3. test_map.py        standard CSV + model        -> labels draft
   4. test_review.py     uncertain guesses           -> review CSV
-  5. test_eval.py       labels                      -> accuracy on unseen descriptions
+  5. test_eval.py       labels + models             -> accuracy of the chain
   6. test_samples.py    the repo's *.example.* files work end to end
+  7. test_models.py     --model KIND:ARG            -> which models run, in what order; bad values
 
 Inputs live in tests/behaviour/data/ (committed); outputs land next to them
 (git-ignored, cleared before each test).

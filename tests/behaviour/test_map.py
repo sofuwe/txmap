@@ -6,7 +6,6 @@ what's wrong, and copy the rows into your labels to teach the model.
 
 import csv
 import io
-import unittest
 
 from .helpers import REPO, BehaviourTest, cmd, merchants, review, rows
 
@@ -19,11 +18,13 @@ class Map(BehaviourTest):
         cmd(
             "uv run txmap normalize tests/behaviour/data/raw/td.csv tests/behaviour/data/raw/meridiancu.csv -o tests/behaviour/data/normalized/all.csv"
         )
-        cmd("uv run txmap train tests/behaviour/data/out/labels.csv -o tests/behaviour/data/models/model.json")
+        cmd(
+            "uv run txmap train tests/behaviour/data/out/labels.csv -o tests/behaviour/data/models/nearest_neighbour.json"
+        )
 
     def map_all(self):
         cmd(
-            "uv run txmap map tests/behaviour/data/normalized/all.csv --model tests/behaviour/data/models/model.json -o tests/behaviour/data/out/draft.csv"
+            "uv run txmap map tests/behaviour/data/normalized/all.csv --model nearest-neighbour:tests/behaviour/data/models/nearest_neighbour.json -o tests/behaviour/data/out/draft.csv"
         )
         return merchants("tests/behaviour/data/out/draft.csv")
 
@@ -74,7 +75,7 @@ class Map(BehaviourTest):
         cmd("uv run txmap train tests/behaviour/data/out/draft.csv -o tests/behaviour/data/models/from-draft.json")
 
         cmd(
-            "uv run txmap map tests/behaviour/data/normalized/all.csv --model tests/behaviour/data/models/from-draft.json -o tests/behaviour/data/out/draft-again.csv --review tests/behaviour/data/out/review.csv"
+            "uv run txmap map tests/behaviour/data/normalized/all.csv --model nearest-neighbour:tests/behaviour/data/models/from-draft.json -o tests/behaviour/data/out/draft-again.csv --review tests/behaviour/data/out/review.csv"
         )
 
         self.assertEqual(merchants("tests/behaviour/data/out/draft-again.csv"), first)
@@ -82,7 +83,7 @@ class Map(BehaviourTest):
 
     def test_without_an_output_path_it_writes_to_stdout(self):
         result = cmd(
-            "uv run txmap map tests/behaviour/data/normalized/all.csv --model tests/behaviour/data/models/model.json"
+            "uv run txmap map tests/behaviour/data/normalized/all.csv --model nearest-neighbour:tests/behaviour/data/models/nearest_neighbour.json"
         )
 
         header, *body = csv.reader(io.StringIO(result.stdout))
@@ -91,7 +92,7 @@ class Map(BehaviourTest):
 
     def test_raw_bank_export_is_rejected_with_a_hint_to_normalize_first(self):
         result = cmd(
-            "uv run txmap map tests/behaviour/data/raw/td.csv --model tests/behaviour/data/models/model.json",
+            "uv run txmap map tests/behaviour/data/raw/td.csv --model nearest-neighbour:tests/behaviour/data/models/nearest_neighbour.json",
             fails=True,
         )
 
@@ -106,22 +107,32 @@ class Map(BehaviourTest):
         after = PRIVATE_LABELS.stat().st_mtime_ns if PRIVATE_LABELS.exists() else None
         self.assertEqual(after, before)
 
-    # Planned: `--model` becomes required for `map`, with no more training on the fly (.claude/prompts.md).
-    # Remove the decorators once that lands; until then these report as expected failures.
-
-    @unittest.expectedFailure
     def test_model_is_required_and_the_error_points_to_train(self):
         result = cmd(
             "uv run txmap map tests/behaviour/data/normalized/all.csv -o tests/behaviour/data/out/draft.csv",
             fails=True,
         )
 
-        self.assertIn("train", result.stderr)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("txmap train", result.stderr)
 
-    @unittest.expectedFailure
     def test_labels_are_not_accepted_by_map(self):
         """Train first; `map` only reads a model."""
-        cmd(
-            "uv run txmap map tests/behaviour/data/normalized/all.csv --model tests/behaviour/data/models/model.json --labels tests/behaviour/data/out/labels.csv",
+        result = cmd(
+            "uv run txmap map tests/behaviour/data/normalized/all.csv --model nearest-neighbour:tests/behaviour/data/models/nearest_neighbour.json --labels tests/behaviour/data/out/labels.csv",
             fails=True,
         )
+
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("--labels", result.stderr)
+
+    def test_a_second_model_names_what_the_first_has_no_answer_for(self):
+        """Models run in order; which one wins on a conflict is covered in test_models.py."""
+        cmd("uv run txmap train tests/behaviour/data/out/labels-eval.csv -o tests/behaviour/data/models/second.json")
+
+        cmd(
+            "uv run txmap map tests/behaviour/data/normalized/all.csv --model nearest-neighbour:tests/behaviour/data/models/nearest_neighbour.json --model nearest-neighbour:tests/behaviour/data/models/second.json -o tests/behaviour/data/out/draft.csv"
+        )
+
+        names = merchants("tests/behaviour/data/out/draft.csv")
+        self.assertEqual(names["td", "ZQXW HOLDINGS   _F"], "Mystery Co")  # only the second model was trained on it

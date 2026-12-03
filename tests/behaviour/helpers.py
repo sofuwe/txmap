@@ -57,7 +57,7 @@ def clear_generated():
     """Delete outputs from earlier runs so a stale file can't make a test pass. Committed inputs are kept."""
     keep = {
         DATA / "normalized": lambda p: p.name == ".gitkeep",
-        DATA / "models": lambda p: p.name == ".gitkeep",
+        DATA / "models": lambda p: p.name == ".gitkeep" or p.name.startswith("fixture-"),
         DATA / "out": lambda p: p.name.startswith("labels") and p.suffix == ".csv",
     }
     for folder, is_kept in keep.items():

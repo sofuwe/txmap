@@ -17,6 +17,8 @@ Add tests that describe what `txmap` does from a user's point of view, so they:
 
 The spec describes the **planned** contract for `map`: `--model` is required and there is no more training on the fly. That change isn't built yet, so the tests for it are written now and marked as expected failures until it lands (see Testing Strategy).
 
+> **Update (shipped in [SPEC-02-model-chain.md](./SPEC-02-model-chain.md)).** The planned `map` contract has landed: `--model KIND:ARG` is required, and `map` and `eval` never train. The two expected-failure tests in `test_map.py` are now normal tests, so the suite has no expected failures. SPEC-02 also changed the act steps: `--model <file>` became `--model nearest-neighbour:<file>`, `model.json` became `nearest_neighbour.json`, and `test_eval.py` now scores a trained model instead of cross-validating. It also added `test_models.py`. The rest of this spec is kept as written for the record. The current contract is [SPEC-00](./SPEC-00-interface.md).
+
 **Who it's for:** the maintainer (refactoring safely) and a new contributor (learning what the tool promises, by reading tests and pasting their commands).
 
 ## Tech Stack
@@ -135,8 +137,8 @@ class Map(BehaviourTest):
    - With no `-o`, output goes to stdout.
    - A raw bank export passed to `map` → non-zero exit, and the message points to `normalize`.
    - `map` never writes the private `txmap/data/out/labels.csv`.
-   - **Planned (expected failure):** `map` without `--model` → non-zero exit, and the message points to `train`.
-   - **Planned (expected failure):** `map --labels ...` is no longer accepted (no training on the fly).
+   - **Planned (expected failure), shipped in SPEC-02:** `map` without `--model` → non-zero exit, and the message points to `train`.
+   - **Planned (expected failure), shipped in SPEC-02:** `map --labels ...` is no longer accepted (no training on the fly).
 4. **Review** (`test_review.py`)
    - Only uncertain guesses are listed, with columns `Bank,TransactionID,MerchantName,Confidence`.
    - Each description is listed once.

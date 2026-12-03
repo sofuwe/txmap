@@ -1,4 +1,4 @@
-"""Run the txmap normalize -> map -> eval demo for real and render it as a terminal GIF.
+"""Run the txmap normalize -> train -> map -> eval demo for real and render it as a terminal GIF.
 
 Usage (from the repo root, macOS — uses the Menlo system font):
     uv run --with pillow python scripts/make_demo_gif.py . docs/demo.gif
@@ -16,6 +16,7 @@ REPO, OUT = sys.argv[1], sys.argv[2]
 shutil.copy(os.path.join(REPO, "txmap/data/raw/td.example.csv"), "td.example.csv")
 shutil.copy(os.path.join(REPO, "txmap/data/raw/meridiancu.example.csv"), "meridiancu.example.csv")
 shutil.copy(os.path.join(REPO, "txmap/data/out/labels.example.csv"), "labels.example.csv")
+shutil.copy(os.path.join(REPO, "txmap/data/out/eval.example.csv"), "eval.example.csv")
 
 # Each step: (comment, [display lines of the command]). Lines ending in " \" are joined to run.
 STEPS = [
@@ -31,17 +32,22 @@ STEPS = [
     ),
     (None, ["head -5 all.csv | column -s, -t"]),
     (
-        "# 2. map: standard CSV -> labels draft with merchant names",
+        "# 2. train: labels -> a nearest-neighbour model file",
+        ["uv run txmap train labels.example.csv -o nearest_neighbour.json"],
+    ),
+    (
+        "# 3. map: standard CSV -> labels draft, using that model",
         [
-            "uv run txmap map all.csv --labels labels.example.csv \\",
+            "uv run txmap map all.csv --model nearest-neighbour:nearest_neighbour.json \\",
             "    -o draft.csv --review review.csv",
         ],
     ),
     (None, ["column -s, -t draft.csv"]),
     (
-        "# 3. eval: 5-fold accuracy on descriptions the model hasn't seen",
+        "# 4. eval: accuracy on held-out labels the model wasn't trained on",
         [
-            "uv run txmap eval -v labels.example.csv | head -8",
+            "uv run txmap eval eval.example.csv \\",
+            "    --model nearest-neighbour:nearest_neighbour.json -v",
         ],
     ),
 ]
@@ -142,6 +148,8 @@ tempfiles = (
     "draft.csv",
     "review.csv",
     "labels.example.csv",
+    "eval.example.csv",
+    "nearest_neighbour.json",
 )
 for f in tempfiles:
     p = os.path.join(REPO, f)
