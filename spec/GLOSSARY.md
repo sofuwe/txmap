@@ -357,7 +357,7 @@ X?", look here first. If X is missing, ask `po-fe`, who adds it as `proposed`.
 - **Code name:** today `KIND` in `--model KIND:ARG`; `KINDS`,
   `NEAREST_NEIGHBOUR`, `LLM` in `txmap/constants.py`; `"kind"` in the model
   file. Values: `nearest-neighbour`, `llm`. Renaming `KIND` in help text and
-  docs is a contract change (see
+  error messages is a contract change (see
   [Open terminology decisions](#open-terminology-decisions), item 4).
 - **Avoid:** "kind"; "type" alone (collides with transaction type);
   "algorithm", "backend".
@@ -649,7 +649,9 @@ under [Open terminology decisions](#open-terminology-decisions) (item 7), not
 here.
 
 Shipped delta specs (for example SPEC-02) are historical records. They keep the
-terms of their time, with a note pointing here, and are not reworded.
+terms of their time, with a note pointing here, and are not reworded. This
+applies only to delta specs. Living specs (MISSION, SPEC-00, SPEC-01) are kept
+up to date and use the current terms.
 
 Once this glossary is accepted, all docs and code will be brought in line with
 it; until then, entries here are tracked but not urgent.
@@ -667,7 +669,7 @@ A contract change needs a delta spec before its code names change.
 | 4 | Kind, `KIND` in `--model KIND:ARG` | **Decided by the maintainer (2026-12-04):** model type. Whether to rename `"kind"` inside model files is for the delta spec | **Yes** for help text and error messages; model files only if the JSON key changes (old files must still load) | `--model` help and errors, `constants.py` names, behaviour tests, docs |
 | 5 | `normalize` / `normalized` → `standardize`/`standardized` or `parse`/`parsed` (backlog) | PO recommends **keeping `normalize`**; call the output "normalized CSV" everywhere instead of "standard CSV". **Not decided.** | Yes, if done: command name, `txmap/data/normalized/` folder, `--help`, the "run `txmap normalize`" error | If accepted: CLI, folder and `.gitignore`, behaviour tests, all docs, demo GIF |
 | 6 | (none) | PO recommends adopting the metric terms [review rate](#review-rate), [precision at the review threshold](#precision-at-the-review-threshold) and [wrong-but-confident rate](#wrong-but-confident-rate). **Not decided.** | None while they are only used in PRDs. Adding them to the `eval` report would be a contract change | A PRD that uses them; later, a delta spec for the `eval` report |
-| 7 | `--help` text and CLI messages: "standard CSV", "labels draft", "labels CSV", "low-confidence descriptors", "for labelling", "bank", "LLM entries" | Use the glossary's terms. **Decided by the maintainer (2026-12-04):** `--help` text is public contract, so this needs a delta spec | **Yes.** `txmap --help` and every subcommand's `--help`, stderr and error messages | Help strings and messages in `txmap/cli.py` (owner: `senior-swe`); new behaviour tests for every `--help` text (owner: `qa-engineer`); README's "Older wording in the CLI" note can then go |
+| 7 | `--help` text and CLI messages: "standard CSV", "labels draft", "labels CSV", "low-confidence descriptors", "for labelling", "bank" | Use the glossary's terms. **Decided by the maintainer (2026-12-04):** `--help` text is public contract, so this needs a delta spec | **Yes.** `txmap --help` and every subcommand's `--help`, stderr and error messages | Help strings and messages in `txmap/cli.py` (owner: `senior-swe`); new behaviour tests for every `--help` text (owner: `qa-engineer`); README's "Older wording in the CLI" note can then go. The delta spec should also name one `--model` value (today "`llm` entries"; "entry" already means a model file row) |
 
 **Reasoning (PO)**
 

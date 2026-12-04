@@ -423,7 +423,7 @@ length 120.
 - Contract items that no behaviour test covers yet (candidates for a later delta):
   the exact stderr status lines, `exact-other-bank`, majority vote on conflicting
   merchant names, the exact `eval` report format, everything a valid `llm:` entry does,
-  and the edge-case behaviour list.
+  the edge-case behaviour list, and the `--help` text of `txmap` and every subcommand.
 
 ## Boundaries
 
@@ -474,6 +474,10 @@ length 120.
 5. **Chains (V2, from SPEC-02).** `map` and `eval` run the `--model` chain in
    order and never train. `llm` entries go last. Model type names and the supported
    Claude models are public, and are defined only in `txmap/constants.py`.
+6. **`--help` is contract (decided 2026-12-04).** The full `--help` text of
+   `txmap` and every subcommand is public interface (descriptions, help
+   sentences and metavars), so changing its wording needs a delta spec.
+   Behaviour tests for it are planned.
 
 ## Open Questions
 

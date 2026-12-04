@@ -136,9 +136,10 @@ Commands take the merchant names file as a path, so pass whichever file you mean
 > **Older wording in the CLI.** These docs use the terms in
 > [spec/GLOSSARY.md](./spec/GLOSSARY.md). The CLI's help text and messages
 > haven't been renamed yet, so the terminal still says "labels" for the merchant
-> names file (for example `train LABELS`, "adding to your labels", "no labelled
-> rows"), "bank" for the financial institution (FI) (`--bank`, "unknown bank"),
-> and "kind" for the model type (`KIND:ARG`). They mean the same things.
+> names file (for example the `labels` argument of `train`, "adding to your
+> labels", "no labelled rows"), "bank" for the financial institution (FI)
+> (`--bank`, "unknown bank"), and "kind" for the model type (`KIND:ARG`). They
+> mean the same things.
 
 ## Architecture
 
