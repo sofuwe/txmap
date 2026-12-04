@@ -1,69 +1,89 @@
-# Plan: Behaviour Tests — V1
+# Plan: Model Chain
 
-Implements [SPEC-01-behaviour-tests.md](../spec/SPEC-01-behaviour-tests.md) (approved, rev 3). Tasks: [todo.md](./todo.md).
+Implements [SPEC-02-model-chain.md](../spec/SPEC-02-model-chain.md) (approved). Tasks: [todo.md](./todo.md).
+Earlier work: [done/](./done/).
+
+## Approach
+
+Refactor the internals first, while the CLI stays exactly as it is, so the
+existing behaviour tests prove nothing broke. Then change the contract one
+command at a time, each slice landing together with its behaviour tests. Docs,
+the demo and the SPEC-00 fold-in come last, once the commands are final.
 
 ## Components and dependencies
 
 ```
-helpers.py + fixtures + .gitignore ──┬──▶ test_normalize.py
-                                     ├──▶ test_train.py
-                                     ├──▶ test_map.py ──▶ test_review.py   (review reuses map's arrange step)
-                                     ├──▶ test_eval.py
-                                     └──▶ test_samples.py
-all test files ──▶ docs (README, CLAUDE.md) ──▶ mutation check + final verification
+0. baseline outputs (old CLI) ─────────────────────────────────────────────┐
+1. constants + txmap/models/ (internal refactor, CLI unchanged)            │
+        │                                                                  │
+2. --model value parsing + chain-order validation (engine, unit-tested)    │
+        │                                                                  │
+3. train: "kind" field, nearest_neighbour.json, example rename             │
+        │                                                                  │
+4. map: chain CLI, --model required, old flags removed ───── equivalence ◀─┘
+        │
+5. eval: scores a chain, never trains; eval.example.csv; default labels removed
+        │
+6. behaviour tests for invalid values and chains (map + eval)
+        │
+7. docs + demo script + re-recorded GIF
+        │
+8. fold into SPEC-00 V2, mark SPEC-02 implemented, final verification
 ```
 
-- **Foundation (must be first):** `tests/behaviour/__init__.py`, `helpers.py`, the committed fixtures, and the `.gitignore` entries. Every test file depends on `cmd()`, the setUp cleanup, and the fixture rows.
-- **Stage files are independent** of each other once the foundation exists. I'll build them in pipeline order anyway, because each one is a checkpoint and later files reuse arrange lines from earlier ones.
-- **Docs and the mutation check come last.** They need the whole suite to exist.
+- **1 must come first.** Every later slice builds on `txmap/models/`.
+  Because the CLI doesn't change in 1, the whole current suite is the safety net.
+- **2 is engine-only.** The parser and validation are unit-tested before any CLI
+  uses them, so slices 4 and 5 just call them.
+- **3 comes before 4** because the renamed model files and the `"kind"` check
+  are what `map` loads.
+- **4 and 5 are sequential.** They're nearly independent, but both edit
+  `cli.py`, and 5 removes `DEFAULT_LABELS`, which `map` stops using in 4.
+- **6 could run alongside 5,** but it needs both commands in their final shape,
+  so it goes after.
+- **7 needs the final CLI.** The demo GIF is recorded from real runs.
 
-## Fixture design (decided up front, so later tasks don't rewrite it)
+## Key design points (decided up front)
 
-All scenario rows live in two raw exports, and each row exists for a reason:
-
-| File | Row (description) | Why it's there |
-|---|---|---|
-| `raw/td.csv` | `MOBIL@  - 4361    _F` (out 45.10) | exact label; README demo; money out → negative |
-| | `DOLLARAMA #1348   _F` (out 8.47) | exact label |
-| | `DOLLARAMA #9999   _F` (out 3.10) | store number differs from the label |
-| | `SHOPPERS DRUG M   _F` (out 12.00) | exact label (added so every label appears in an export) |
-| | `SHOPPERS DRUG MRT _F` (out 23.15) | near-miss: its fallback text would be "Shoppers Drug Mrt", so only fuzzy matching gives the label (was `...MART`, whose fallback text equals the label) |
-| | `ZQXW HOLDINGS   _F` (out 9.99), twice | unknown → readable fallback and review; duplicates kept in the draft, listed once in review |
-| | `MOBILE DEPOSIT` (in 500.00) | money in → positive |
-| `raw/meridiancu.csv` (header with stray spaces) | `POS Purchase Mobil 4361 Toronto Onca` | same merchant from another bank; README demo |
-| | `POS Purchase Bulk Barn 123 Toronto Onca` | exact label (added so every label appears in an export) |
-| | `POS Purchase Bulk Barn 476 Mississ` | store number + cut-off city: cleans to the same text as the label, so a noise case, not a near-miss |
-| | `POS Purchase Bulk Bar Toronto Onca` | near-miss: its fallback text would be "Bulk Bar" (added after the mutation check showed the original near-miss rows did not need fuzzy matching) |
-| | `e-Transfer Out` | exact label |
-| | `Payroll Deposit ACME` (+1200.50) | money in; unknown in Meridian |
-| `raw/unknown-bank.csv` | `a,b` / `1,2` | no bank recognises it |
-| `out/labels.csv` | 5 rows: Dollarama, Mobil (TD only), Shoppers Drug Mart, Bulk Barn (Meridian), Interac e-Transfer | small and readable; Mobil labelled from TD only, so the cross-bank match is real |
-| `out/labels-eval.csv` | `labels.csv` + a second Dollarama branch + `ZQXW HOLDINGS   _F` → `Mystery Co` | 7 rows; "Mystery Co" can never be guessed when held out, so `-v` always has a miss to show |
-
-Generated paths, which are git-ignored and cleared in `BehaviourTest.setUp`: `tests/behaviour/data/normalized/`, `tests/behaviour/data/models/`, and everything in `tests/behaviour/data/out/` except `labels*.csv`.
-
-## Key implementation decisions
-
-- **`cmd(line, fails=False)`:** `subprocess.run(shlex.split(line), cwd=REPO, env=<os.environ minus ANTHROPIC_*>, capture_output=True, text=True, check=False, timeout=120)`. It returns a small result with `returncode`, `stdout` and `stderr`. It's a module-level function, not a method, so test bodies read like shell sessions. It raises `AssertionError` with the command and stderr on an unexpected exit status, which unittest reports as a normal test failure.
-- **Paths:** test bodies use repo-relative path strings, which is what you'd paste. Only `helpers.py` turns them into absolute paths, via `REPO`, for reading files.
-- **The setUp cleanup** deletes only generated paths, worked out from the same rules as `.gitignore`, so it can never delete a committed fixture.
-- **Arrange in setUp:** `test_map.py` and `test_review.py` run `normalize` and `train` in `setUp`, so each test body is just act and assert.
-- **Expected failures:** two tests in `test_map.py`, each decorated with `@unittest.expectedFailure` and a `# Planned: --model required for map (.claude/prompts.md)` comment.
-- **Private-labels guard:** compare the `mtime_ns` (or absence) of `txmap/data/out/labels.csv` before and after a `map` run. Read-only, so it works whether or not the file exists.
+- **`Prediction`** is a small NamedTuple, `(merchant, confidence, source)`, so
+  call sites that unpack three values keep working.
+- **`Model.predict(bank, raw, context) -> Prediction | None`.** `context` carries
+  the cleaned key and a `neighbours(k)` callable, bound to the first
+  nearest-neighbour model before the current position. `None` means the model abstains.
+- **`ModelSpec(kind, argument, value)`** is what parsing returns. `value` is the
+  raw string, kept for error messages. Validation raises `ModelSpecError(message)`,
+  and the CLI turns it into `parser.error(message)`, giving exit 2 with the usage line.
+- **Order of checks:** each value's kind, then its argument, then the chain order
+  (`llm` last). All of this happens before any file is opened.
+- **One `LLMCache`** (path, lock, dict) is shared by every `llm` entry. Each
+  entry keeps its own `calls` counter for the per-entry `LLM:` report line. The
+  cache key format is unchanged.
+- **Parallelism:** a `run_chain(chain, pairs)` helper uses 8 threads when the
+  chain has an `llm` entry, and saves the cache in a `finally`. `map` and `eval` share it.
+- **`eval`** reads the labels, runs the chain on `(bank, raw)` and compares
+  case-insensitively. Distinct descriptors are counted as
+  `(Bank, TransactionID.strip())`.
 
 ## Risks and mitigations
 
 | Risk | Mitigation |
 |---|---|
-| Nested `uv run` is slow or noisy | Measured: about 0.13 s per call with no extra stderr. About 120 calls ≈ 15 s, within the 30 s budget. Assertions never check that stderr is empty. |
-| The expected-failure `map` without `--model` reads this machine's default labels | It only reads them, it doesn't write. The assertion is about the exit status and message, not the output, so the machine-specific default doesn't matter. |
-| Fuzzy-match tests depend on tuning (`THRESHOLD`) | Already checked: `SHOPPERS DRUG MART _F` and `POS Purchase Bulk Barn 476 Mississ` match at the current settings. If tuning changes and they stop matching, that's a real behaviour change the suite should flag. |
-| The cleanup deletes the wrong thing | It targets only the generated directories and `out/` files not named `labels*.csv`. Verified in task 1 by running twice and checking `git status`. |
-| A mutation revert leaves the source changed | Mutate and revert with the Edit tool, one file at a time, then run `git diff --exit-code txmap/` at the end. |
-| Something writes into `txmap/data/` | Before and after the full suite, take a listing of `txmap/data/` (paths and mtimes) and diff the two. No `--llm` tests are included (deferred). |
+| The refactor quietly changes predictions | Task 0 saves drafts and reviews from the current CLI. Tasks 1 and 4 diff against them byte for byte. Unit equivalence test for `[nn, llm]` vs the old `Model.predict(namer=…)` using the fake client. |
+| Old `model.json` files stop loading | A behaviour test maps with a committed-format file that has no `"kind"`. |
+| A cache race between several `llm` entries | One shared cache object with one lock. A unit test with two `llm` entries writes both answers. |
+| `eval` numbers look worse or better than before, and that's mistaken for a regression | The report wording changes to `accuracy:`, and README explains held-out data. The numbers aren't comparable with k-fold, and the spec says so. |
+| `eval.example.csv` gives a dull demo (all hits, or all misses) | Build it from sample-export rows that aren't in `labels.example.csv`. Check that it gives at least one `similar` hit and one miss before recording. |
+| GIF recording is macOS-only | Recording runs on this machine (darwin). The script and README text are updated first, so the GIF is the last step. |
+| Tests touch the network | Invalid `llm` values are rejected before any client exists. Valid `llm` chains are only exercised in unit tests with the fake client. |
 
 ## Verification checkpoints
 
-1. After the foundation and normalize: `test_normalize` passes, and `git status` is clean after running it twice.
-2. After each stage file: that file passes on its own, and the whole suite still passes.
-3. At the end: all success criteria in the spec, including the mutation check and the `txmap/data/` diff.
+- **After 1:** full suite passes unchanged, and the drafts from task 0 match byte for byte.
+- **After 4:** `test_map.py` has no expected failures left, and the equivalence diff is clean with the new syntax.
+- **After 6:** behaviour suite green, and `grep -rn "import txmap\|from txmap" tests/behaviour` is empty.
+- **After 8:** every Success Criteria box in SPEC-02 is ticked.
+
+**Shorthand used in todo.md:**
+
+- `ALL` = `uv run python -m unittest && uv run ruff check . && uv run ruff format --check`
+- `BT` = `uv run python -m unittest discover -s tests/behaviour -t . -v`

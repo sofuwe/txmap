@@ -1,0 +1,29 @@
+{
+ "entries": [
+  {
+   "bank": "meridiancu",
+   "key": "BULK BARN",
+   "merchant": "Bulk Barn"
+  },
+  {
+   "bank": "meridiancu",
+   "key": "E TRANSFER OUT",
+   "merchant": "Interac e-Transfer"
+  },
+  {
+   "bank": "td",
+   "key": "DOLLARAMA",
+   "merchant": "Dollarama"
+  },
+  {
+   "bank": "td",
+   "key": "MOBIL",
+   "merchant": "Mobil"
+  },
+  {
+   "bank": "td",
+   "key": "SHOPPERS DRUG M",
+   "merchant": "Shoppers Drug Mart"
+  }
+ ]
+}

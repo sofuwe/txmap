@@ -1,21 +1,20 @@
-"""Character n-gram TF-IDF nearest-neighbour classifier (pure stdlib).
+"""Character n-gram TF-IDF nearest-neighbour model (pure stdlib).
 
-Trained on (bank, raw descriptor, merchant) examples. Predicts by exact normalized
-match, then cosine similarity over char trigrams, then (optionally) an LLM given the
-nearest labels as examples, then falls back to the cleaned descriptor in title case.
-Anything past similarity is flagged low confidence so it can be reviewed/labelled.
+Trained on (bank, raw descriptor, merchant) examples. Answers by exact match on the cleaned
+key, then by cosine similarity over char trigrams. Below the similarity threshold it abstains,
+so the next model in the chain (or the chain's fallback) is asked.
 """
 
 import json
 import math
 from collections import Counter, defaultdict
 
-from .banks import clean
+from ..banks import clean
+from ..constants import NEAREST_NEIGHBOUR
+from . import Context, Prediction
 
 THRESHOLD = 0.7
 SAME_BANK_BONUS = 0.05
-NUM_EXAMPLES = 10  # nearest labels shown to the LLM fallback
-LLM_CONFIDENCE = 0.5  # below the default review threshold, so LLM guesses get reviewed
 
 
 def _grams(key: str) -> Counter:
@@ -23,7 +22,9 @@ def _grams(key: str) -> Counter:
     return Counter(s[i : i + 3] for i in range(max(1, len(s) - 2)))
 
 
-class Model:
+class NearestNeighbour:
+    kind = NEAREST_NEIGHBOUR
+
     def __init__(self, entries=None):
         self.entries = entries or []  # [{"bank","key","merchant"}]
         self._build()
@@ -53,26 +54,19 @@ class Model:
         norm = math.sqrt(sum(x * x for x in v.values())) or 1.0
         return {g: x / norm for g, x in v.items()}
 
-    def predict(self, bank: str, raw: str, namer=None):
-        """Returns (merchant, confidence, source). `namer` (an llm.LLMNamer) handles
-        descriptors with no close match; without it they fall back to title case."""
-        bank, key = bank.lower(), clean(bank, raw)
+    def predict(self, ctx: Context) -> Prediction | None:
+        bank, key = ctx.bank, ctx.key
         if (bank, key) in self.exact:
-            return self.exact[(bank, key)], 1.0, "exact"
+            return Prediction(self.exact[(bank, key)], 1.0, "exact")
         if key in self.exact_any:
-            return self.exact_any[key], 0.95, "exact-other-bank"
-        ranked = self._ranked(bank, key)
+            return Prediction(self.exact_any[key], 0.95, "exact-other-bank")
+        ranked = ctx.ranked(self)
         if ranked and ranked[0][0] >= THRESHOLD:
             best_score, best = ranked[0]
-            return best["merchant"], min(best_score, 0.99), "similar"
-        if namer:
-            examples = [(e["bank"], e["key"], e["merchant"]) for _, e in ranked[:NUM_EXAMPLES]]
-            merchant = namer.name(bank, raw, key, examples)
-            if merchant:
-                return merchant, LLM_CONFIDENCE, "llm"
-        return key.title() or raw.strip(), 0.0, "fallback"
+            return Prediction(best["merchant"], min(best_score, 0.99), "similar")
+        return None
 
-    def _ranked(self, bank: str, key: str):
+    def ranked(self, bank: str, key: str):
         """All entries as (score, entry), most similar first."""
         q = self._vec(_grams(key))
         scored = []
@@ -86,9 +80,14 @@ class Model:
 
     def save(self, path):
         with open(path, "w") as f:
-            json.dump({"entries": self.entries}, f, indent=1)
+            json.dump({"kind": self.kind, "entries": self.entries}, f, indent=1)
 
     @classmethod
     def load(cls, path):
+        """Load a saved model. Files from before the "kind" field (no "kind") are accepted."""
         with open(path) as f:
-            return cls(json.load(f)["entries"])
+            data = json.load(f)
+        kind = data.get("kind", cls.kind)
+        if kind != cls.kind:
+            raise SystemExit(f"error: {path} is a '{kind}' model, not '{cls.kind}'; pass it as --model {kind}:{path}")
+        return cls(data["entries"])

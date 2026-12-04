@@ -1,13 +1,15 @@
-# Spec: txmap Public Interface — V1
+# Spec: txmap Public Interface — V2
 
-Status: approved (describes the code at `cccb5d5`; no code changes)
+Status: approved. V1 described the code at `cccb5d5`. V2 folds in
+[SPEC-02-model-chain.md](./SPEC-02-model-chain.md) (`--model KIND:ARG` chains for
+`map` and `eval`; neither trains).
 
 ## Objective
 
 Write down what `txmap` promises its users today, as one reference. It does not
-propose any change. Later changes, such as the planned `map --model`-required
-contract in [SPEC-01-behaviour-tests.md](./SPEC-01-behaviour-tests.md), get delta
-specs against this file. Once a change ships, it is folded back in here.
+propose any change. Later changes get delta specs against this file (for
+example [SPEC-02-model-chain.md](./SPEC-02-model-chain.md)). Once a change ships,
+it is folded back in here.
 
 This spec serves [MISSION.md](./MISSION.md). It records the stable, tested
 public contract that the mission's fourth principle relies on.
@@ -22,13 +24,16 @@ public contract that the mission's fourth principle relies on.
 
 1. The `txmap` command: subcommands, arguments, defaults, stdout and stderr, and exit codes.
 2. The file formats it reads and writes: raw bank exports, the standard CSV,
-   labels, the draft, the review CSV, `model.json` and the LLM cache.
+   labels, the draft, the review CSV, the model file and the LLM cache.
 3. Default file locations and environment variables.
-4. What `--llm` sends to the Anthropic API.
+4. The `--model KIND:ARG` values: the kind names and the supported Claude models.
+5. What an `llm:` model sends to the Anthropic API.
 
 **Not public:** all Python code. That includes every module, function and
-constant (`Model`, `clean`, `BANKS`, `detect`, `THRESHOLD`, …) and the way banks
-are added. It is internal and can change freely as long as items 1–4 hold.
+constant (`Chain`, `NearestNeighbour`, `clean`, `BANKS`, `detect`, `THRESHOLD`, …)
+and the way banks are added. `txmap/constants.py` is internal too, even though
+the names it holds are public through item 4. It is internal and can change
+freely as long as items 1–5 hold.
 
 Where today's behaviour is surprising or rough, this spec still records it as a
 promise, under [Edge-case behaviour](#edge-case-behaviour). Changing any of it
@@ -45,7 +50,7 @@ is a behaviour change and needs its own delta spec.
 
 ```sh
 uv sync                                   # core
-uv sync --extra llm                       # adds anthropic for --llm
+uv sync --extra llm                       # adds anthropic for --model llm:<claude-model>
 uv run txmap --help                       # or: uv run python -m txmap --help
 uv run python -m unittest                 # all tests (unit + behaviour)
 uv run python -m unittest discover -s tests/behaviour -t . -v   # behaviour contract only
@@ -57,12 +62,12 @@ uv run ruff check . && uv run ruff format --check
 ```
 txmap/cli.py        → the CLI (entry point `txmap = txmap.cli:main`; also `python -m txmap`)
 txmap/banks.py      → bank parsers, cleaners, export detection (internal)
-txmap/model.py      → nearest-neighbour model and prediction cascade (internal)
-txmap/llm.py        → optional Claude namer and its cache (internal)
+txmap/constants.py  → model kind names and supported Claude models (internal)
+txmap/models/       → the chain, the nearest-neighbour model and the Claude model (internal)
 txmap/data/raw/         → raw exports            (git-ignored except *.example.csv)
 txmap/data/normalized/  → standard CSVs          (git-ignored except all.example.csv)
-txmap/data/out/         → labels, drafts, review (git-ignored except labels.example.csv)
-txmap/data/models/      → model.json, llm-cache.json (git-ignored except model.example.json)
+txmap/data/out/         → labels, drafts, review (git-ignored except labels.example.csv, eval.example.csv)
+txmap/data/models/      → model files, llm-cache.json (git-ignored except nearest_neighbour.example.json)
 tests/test_txmap.py     → unit tests of internals
 tests/behaviour/        → black-box tests of this contract (see spec/SPEC-01-behaviour-tests.md)
 spec/                   → specs, numbered in order: this file (the base spec) and SPEC-NN-<change>.md delta specs
@@ -83,9 +88,9 @@ tasks/                  → plans and task lists that implement a spec
 | Status and diagnostics | Always go to stderr, so piping stdout gives clean CSV. |
 | Exit code 0 | Success. |
 | Exit code 1 | A handled error. The message starts with `error:` and says how to fix it. Unhandled exceptions (see [Edge-case behaviour](#edge-case-behaviour)) also exit 1, with a traceback. |
-| Exit code 2 | Usage error from argparse: unknown command or flag, or a missing required argument. |
+| Exit code 2 | Usage error: unknown command or flag, a missing required argument, or an invalid `--model` value or order (see [Model values](#model-values---model-kindarg)). Printed by argparse, after the usage line, as `txmap[ <command>]: error: …`. |
 | CSV files | Read and written with Python's `csv` module, using the default system encoding and `newline=""`. The header row is required wherever columns are named. |
-| Paths | Taken relative to the current directory, except the built-in defaults (labels and LLM cache), which are relative to the installed `txmap/` package. |
+| Paths | Taken relative to the current directory, except the LLM cache, which is relative to the installed `txmap/` package. No command has a default labels file. |
 
 ### `txmap normalize`
 
@@ -112,25 +117,51 @@ txmap normalize INPUT [INPUT ...] [-o OUTPUT] [--bank {meridiancu,td}]
 - A file whose bank can't be detected (and no `--bank`) exits 1 with
   `error: can't tell which bank <path> is from; pass --bank one of ['meridiancu', 'td']`.
 
+### Model values (`--model KIND:ARG`)
+
+`map` and `eval` both run a **chain** of models, given with a repeatable
+`--model` in the order they run. Every value is `<kind>:<argument>`, split on
+the **first** `:` (so a path can contain `:`). Both parts are always required:
+there are no bare kinds and no defaults.
+
+| Value | Meaning |
+|---|---|
+| `nearest-neighbour:<path>` | A model file from `txmap train`. |
+| `llm:<claude-model>` | Claude, where `<claude-model>` is one of `claude-fable-5-2`, `claude-haiku-5-5`, `claude-opus-5-5`, `claude-sonnet-5-5`. Sends data to the Anthropic API (see [LLM model](#llm-model---model-llmclaude-model)). |
+
+The kind is never guessed from a file. These are usage errors (exit 2), all
+checked before any input, labels or model file is read and before any request is
+made. The checks run in this order: kind, then argument, then chain order.
+`<value>` is the value as typed.
+
+| Case | Message after `txmap <command>: error: ` |
+|---|---|
+| No `--model` | `--model is required, e.g. --model nearest-neighbour:nearest_neighbour.json (train one with `txmap train LABELS -o nearest_neighbour.json`)` |
+| Unknown kind, including a bare path | `--model <value>: unknown model kind '<kind>'. Write it as <kind>:<argument>, where <kind> is one of ['llm', 'nearest-neighbour']`, plus `; e.g. --model nearest-neighbour:<value>` when `<value>` has no `:` |
+| `llm` or `llm:` | `--model <value>: no Claude model given. Write it as llm:<model>, where <model> is one of: claude-fable-5-2, claude-haiku-5-5, claude-opus-5-5, claude-sonnet-5-5 (e.g. --model llm:claude-haiku-5-5)` |
+| `llm:<x>`, `<x>` not supported | `--model <value>: '<x>' is not a supported Claude model. Use one of: claude-fable-5-2, claude-haiku-5-5, claude-opus-5-5, claude-sonnet-5-5 (e.g. --model llm:claude-haiku-5-5)` |
+| `nearest-neighbour` or `nearest-neighbour:` | `--model <value>: no model file given. Write it as nearest-neighbour:<path>, and train one with `txmap train LABELS -o nearest_neighbour.json`` |
+| An `llm` entry before any other model | Four lines: `--model <first misplaced llm value> must come after every other model.`, then why (the LLM answers everything at 0.5, so later models would never be asked and every row would be sent to the API), then `Move it to the end: ` followed by the same `--model` flags with the non-`llm` entries first and the `llm` entries last, each group in its original order. |
+
+Several `llm` entries at the end are allowed, and so is a chain of only `llm`
+entries. A model file whose `"kind"` isn't the kind given exits 1 with
+`error: <path> is a '<file kind>' model, not 'nearest-neighbour'; pass it as --model <file kind>:<path>`.
+
 ### `txmap map`
 
-Gives every row of a standard CSV a `MerchantName`, producing a labels draft.
+Gives every row of a standard CSV a `MerchantName`, producing a labels draft. It never trains.
 
 ```
-txmap map INPUT [-o OUTPUT] [--model MODEL | --labels LABELS] [--review REVIEW]
-          [--min-confidence F] [--llm] [--llm-model NAME]
+txmap map INPUT --model KIND:ARG [--model KIND:ARG ...] [-o OUTPUT] [--review REVIEW] [--min-confidence F]
 ```
 
 | Argument | Default | Meaning |
 |---|---|---|
 | `INPUT` | — | Standard CSV. Must have `Bank` and `TransactionID` columns. Other columns are ignored. |
+| `--model` | — (required) | The models to run, in order. See [Model values](#model-values---model-kindarg). |
 | `-o, --output` | stdout | Draft path. |
-| `--model` | none | A trained `model.json`. When given, `--labels` is ignored. |
-| `--labels` | [default labels](#default-labels) | Labels CSV to train a model from, on the fly, when there is no `--model`. |
 | `--review` | none | Path for the review CSV. |
 | `--min-confidence` | `0.7` | Guesses with confidence **strictly below** this count as uncertain. |
-| `--llm` | off | Ask Claude to name descriptors that have no close match. See [LLM step](#llm-step---llm). |
-| `--llm-model` | `claude-opus-5-5` | Claude model used for `--llm`. |
 
 **Behaviour**
 
@@ -149,11 +180,12 @@ txmap map INPUT [-o OUTPUT] [--model MODEL | --labels LABELS] [--review REVIEW]
   surrounding whitespace removed, and `Confidence` has 2 decimals.
 - An input without `Bank` or `TransactionID` (for example a raw export) exits 1 with
   `error: <path> is missing [...]; run `txmap normalize` on raw exports first`.
+  This is checked after the model files are loaded.
 - `map` never writes `txmap/data/out/labels.csv`.
 
 ### `txmap train`
 
-Trains a model from labels and saves it.
+Trains a nearest-neighbour model from labels and saves it.
 
 ```
 txmap train LABELS [-o OUTPUT]
@@ -162,54 +194,48 @@ txmap train LABELS [-o OUTPUT]
 | Argument | Default | Meaning |
 |---|---|---|
 | `LABELS` | — (required) | Labels CSV. |
-| `-o, --output` | `model.json` in the current directory | Model path. |
+| `-o, --output` | `nearest_neighbour.json` in the current directory | Model path. |
 
-**Behaviour:** writes `model.json` and prints `saved model to <path>` to stderr.
+**Behaviour:** writes the model file and prints `saved model to <path>` to stderr.
 Training is deterministic: the same labels always give a byte-identical file.
 After training, every labelled description maps back to its own label. The one
 exception is conflicting labels; see [Labels](#labels-banktransactionidmerchantname).
 
 ### `txmap eval`
 
-Measures accuracy on descriptors the model has **not** seen, using k-fold cross-validation.
+Scores a chain of models on a labels file. It **never trains** and holds nothing
+out, so the result is only meaningful on rows the models weren't trained on.
 
 ```
-txmap eval [LABELS] [--folds K] [-v] [--llm] [--llm-model NAME]
+txmap eval LABELS --model KIND:ARG [--model KIND:ARG ...] [-v]
 ```
 
 | Argument | Default | Meaning |
 |---|---|---|
-| `LABELS` | [default labels](#default-labels) | Labels CSV to evaluate. |
-| `--folds` | `5` | Number of folds. |
+| `LABELS` | — (required) | Labels CSV to score. |
+| `--model` | — (required) | The models to run, in order, exactly as for `map`. |
 | `-v, --verbose` | off | List every miss. |
-| `--llm`, `--llm-model` | off, `claude-opus-5-5` | Same as `map`. |
 
 **Behaviour**
 
-- Folds are built over distinct `(bank, cleaned key)` descriptors, so all rows
-  with the same descriptor are held out together. Every label row is scored
-  exactly once. Without `--llm`, the output is the same on every run.
-- A prediction counts as correct when it matches the label ignoring case.
+- Every row is predicted exactly as `map` would predict it with the same
+  `--model` values. A prediction counts as correct when it matches
+  `MerchantName` ignoring case.
+- Without `llm` entries, the output is the same on every run.
+- A labels file with no rows exits 1 with `error: <path> has no labelled rows to evaluate`.
 - The report goes to stdout:
 
   ```
-  unseen-descriptor accuracy: <correct>/<rows> = <p>% (<distinct> distinct descriptors, <K>-fold)
+  accuracy: <correct>/<rows> = <p>% (<distinct> distinct descriptors)
     by source: <source> <ok>/<n>, ...            # most frequent source first
-    LLM: <calls> API calls (<model>); the rest came from the cache    # only with --llm
-    '<raw>': expected '<truth>', got '<pred>' [<source>]               # only with -v, one per miss
+    LLM: <calls> API calls (<claude-model>); the rest came from the cache    # once per llm entry, in chain order
+    '<raw>': expected '<truth>', got '<pred>' [<source>]                    # only with -v, one per miss, in file order
   ```
 
-  `<source>` is one of `exact`, `exact-other-bank`, `similar`, `llm` or `fallback`.
-  Accuracy figures are tuning results, not part of the contract. The format of
-  the report is.
-
-### Default labels
-
-When a command takes labels but none are given, it uses
-`txmap/data/out/labels.csv` (inside the package) if that file exists, and
-otherwise the committed `txmap/data/out/labels.example.csv`. The choice is made
-when the program starts. As a result, `eval` and on-the-fly `map` give different
-results on different machines.
+  `<distinct>` counts distinct `(Bank, TransactionID with surrounding whitespace
+  removed)`. `<source>` is one of `exact`, `exact-other-bank`, `similar`, `llm` or
+  `fallback`. `<raw>` has surrounding whitespace removed. Accuracy figures are
+  tuning results, not part of the contract. The format of the report is.
 
 ---
 
@@ -236,7 +262,7 @@ td,MOBIL@  - 4361    _F,2026-09-28,-45.10
 
 #### Labels (`Bank,TransactionID,MerchantName`)
 
-- Input to `train`, `eval`, and `map --labels`. The three columns are required
+- Input to `train` and `eval`. The three columns are required
   and any extra columns are ignored. The draft from `map` has this format.
 - `Bank` is matched ignoring case. A bank that isn't registered is accepted, and
   its descriptions are cleaned with the generic cleaner.
@@ -247,21 +273,32 @@ td,MOBIL@  - 4361    _F,2026-09-28,-45.10
 
 Described under [`txmap map`](#txmap-map).
 
-#### `model.json`
+#### Model file (`nearest_neighbour.json`)
 
 ```json
-{"entries": [{"bank": "td", "key": "MOBIL", "merchant": "Mobil"}, ...]}
+{"kind": "nearest-neighbour", "entries": [{"bank": "td", "key": "MOBIL", "merchant": "Mobil"}, ...]}
 ```
 
-Each entry is one distinct `(bank, cleaned key)` with its winning merchant.
-Entries are sorted by `(bank, key)` and the file is written with `indent=1`.
-`key` is the output of the bank's cleaner. A saved model is therefore only
-correct for the cleaner version that produced it (see [Edge-case behaviour](#edge-case-behaviour)).
-`model.example.json` is equal to `train labels.example.csv`.
+`"kind"` comes first. Each entry is one distinct `(bank, cleaned key)` with its
+winning merchant. Entries are sorted by `(bank, key)` and the file is written
+with `indent=1`. `key` is the output of the bank's cleaner. A saved model is
+therefore only correct for the cleaner version that produced it (see
+[Edge-case behaviour](#edge-case-behaviour)).
+
+- The kind that's used is always the one from `--model`. The file's `"kind"` is
+  only checked against it.
+- A file without `"kind"` (a V1 `model.json`) loads as `nearest-neighbour`.
+- `nearest_neighbour.example.json` is equal to `train labels.example.csv`.
+
+#### Held-out sample (`txmap/data/out/eval.example.csv`)
+
+Labels in the usual format whose descriptors aren't in `labels.example.csv`,
+for `eval` against `nearest_neighbour.example.json`. Its report shows at least
+one `similar` hit and at least one miss.
 
 #### LLM cache (`txmap/data/models/llm-cache.json`)
 
-This is a JSON object that maps `v<PROMPT_VERSION>|<model>|<bank>|<raw, whitespace removed>`
+This is a JSON object that maps `v<PROMPT_VERSION>|<claude-model>|<bank>|<raw, whitespace removed>`
 to a merchant name or `null`. It is written with sorted keys. It is internal,
 but it is a file on the user's disk, so where it lives and what it contains
 matter for privacy.
@@ -270,18 +307,21 @@ matter for privacy.
 
 ### Prediction contract
 
-For each `(bank, description)`, the model returns a merchant name, a confidence
-in `[0, 1]`, and a source. The cascade order and the confidence *bands* are part
-of the contract, because the review flow depends on them. The exact scores and
-the cleaning rules are tuning:
+For each `(bank, description)`, the chain asks its models in the order given.
+Each one **answers** with a merchant name, a confidence in `[0, 1]` and a
+source, or **abstains**. The first answer wins, and later models aren't asked.
+If every model abstains, the chain's fallback answers. The answer and abstain
+rules and the confidence *bands* are part of the contract, because the review
+flow depends on them. The exact scores and the cleaning rules are tuning:
 
-| Order | Source | When | Confidence |
+| Model | Source | When | Confidence |
 |---|---|---|---|
-| 1 | `exact` | The cleaned key and bank match a label. | `1.0` |
-| 2 | `exact-other-bank` | The cleaned key matches a label from another bank. | `0.95` |
-| 3 | `similar` | The best similarity score is at least `0.7`. | That score, capped at `0.99` |
-| 4 | `llm` | `--llm` is on and Claude returns a name. | `0.5`, always below the default review cutoff |
-| 5 | `fallback` | Otherwise. | `0.0`; the name is the cleaned key in title case, or the stripped raw description if the key is empty |
+| `nearest-neighbour` | `exact` | The cleaned key and bank match a label. | `1.0` |
+| | `exact-other-bank` | The cleaned key matches a label from another bank. | `0.95` |
+| | `similar` | The best similarity score is at least `0.7`. | That score, capped at `0.99` |
+| | — | Otherwise it abstains. | |
+| `llm` | `llm` | Claude returns a non-empty name. A refusal, truncation or empty answer abstains. | `0.5`, always below the default review cutoff |
+| (chain) | `fallback` | Every model abstained. | `0.0`; the name is the cleaned key in title case, or the stripped raw description if the key is empty |
 
 Promises that follow from this:
 
@@ -292,25 +332,29 @@ Promises that follow from this:
   from the LLM or the fallback always is.
 - `--min-confidence 0` sends nothing to review. `--min-confidence 1` sends
   everything except `exact` matches.
+- `--model nearest-neighbour:F --model llm:M` gives the same answers as V1's
+  `--model F --llm --llm-model M`.
 
-### LLM step (`--llm`)
+### LLM model (`--model llm:<claude-model>`)
 
 - **Requirements:** the `anthropic` package and `ANTHROPIC_API_KEY`.
-- **What is sent:** only for descriptions that reach step 4. Each request sends
-  the bank, the raw description (whitespace removed), the cleaned key, and the
-  10 nearest labels as `bank | key -> merchant`. Nothing is sent without `--llm`.
-- **Concurrency:** up to 8 requests at a time.
-- **Caching:** each `(prompt version, model, bank, description)` is sent at
-  most once, and later runs reuse the cached answer. Refusals and truncated
-  answers aren't cached and fall through to `fallback`. An empty answer is
-  cached as `null`.
-- **Cache write:** when `map --llm` or `eval --llm` finishes, the cache is always
-  written to `txmap/data/models/llm-cache.json`, even if no request was made. It
-  is also written when the run fails partway. There is no option to choose
-  another path.
-- **Errors (exit 1):**
-  - Missing package: `error: --llm needs the anthropic package; run `uv sync --extra llm``
-  - Missing key: `error: --llm needs an Anthropic API key. Set ANTHROPIC_API_KEY …`
+- **What is sent:** only for descriptions that reach an `llm` entry. Each request
+  sends the bank, the raw description (whitespace removed), the cleaned key,
+  and the 10 nearest labels as `bank | key -> merchant`. The labels come from
+  the first `nearest-neighbour` model before it in the chain. In a chain of only
+  `llm` entries, none are sent. Nothing is sent without an `llm:` entry.
+- **Concurrency:** up to 8 rows at a time when the chain has an `llm` entry.
+- **Caching:** each `(prompt version, Claude model, bank, description)` is sent
+  at most once, and later runs reuse the cached answer. Refusals and truncated
+  answers aren't cached and abstain. An empty answer is cached as `null`. Every
+  `llm` entry in a chain shares the one cache file.
+- **Cache write:** when `map` or `eval` finishes with an `llm` entry in the chain,
+  the cache is always written to `txmap/data/models/llm-cache.json`, even if no
+  request was made. It is also written when the run fails partway. There is no
+  option to choose another path.
+- **Errors (exit 1).** `<entry>` is the `--model` value, e.g. `llm:claude-haiku-5-5`:
+  - Missing package: `error: --model <entry> needs the anthropic package; run `uv sync --extra llm``
+  - Missing key: `error: --model <entry> needs an Anthropic API key. Set ANTHROPIC_API_KEY …`
   - Rejected key (401): `error: the Anthropic API rejected your API key (401). Check ANTHROPIC_API_KEY.`
 
   Any other API error exits with a traceback.
@@ -331,17 +375,17 @@ rough. Changing any of them needs a delta spec.
    `-o` file is left holding only the rows from file 1.
 2. If no guess is uncertain, `map --review PATH` does not create or empty
    `PATH`, so a review file from an earlier run is left in place.
-3. When `--model` and `--labels` are both given, `--labels` is silently ignored.
+3. *(Removed in V2: `map` no longer takes `--labels`.)*
 4. Unhandled tracebacks (exit 1) occur for: a missing input, model or labels
-   file; a labels file without the three columns; `eval` on an empty labels file
-   (division by zero); `--folds 0`; and API errors other than authentication.
-5. `model.json` stores cleaned keys. If a cleaner changes, models saved earlier
+   file; a model file that isn't valid JSON or has no `entries`; a labels file
+   without the three columns; and API errors other than authentication.
+5. Model files store cleaned keys. If a cleaner changes, models saved earlier
    stop matching exactly, and nothing warns about it.
 6. A TD `Out` value is prefixed with `-` as text, without checking it. Dates are
    assumed to be ISO already and are not validated. Unparseable dates or
    amounts pass through as they are.
-7. `-o` defaults to `model.json` in the current directory for `train`, not to
-   `txmap/data/models/`.
+7. `-o` defaults to `nearest_neighbour.json` in the current directory for
+   `train`, not to `txmap/data/models/`.
 
 ---
 
@@ -349,7 +393,7 @@ rough. Changing any of them needs a delta spec.
 
 This spec changes no code. Existing conventions are recorded here for anyone
 writing a delta spec. Errors are one line on stderr that starts with `error:`
-and names the fix:
+and names the fix (usage errors go through argparse instead, see exit code 2):
 
 ```python
 sys.exit(f"error: can't tell which bank {path} is from; pass --bank one of {sorted(BANKS)}")
@@ -360,18 +404,19 @@ length 120.
 
 ## Testing Strategy
 
-- `tests/behaviour/` already asserts most of this contract through the CLI.
-  [SPEC-01-behaviour-tests.md](./SPEC-01-behaviour-tests.md) lists what it covers.
-  `--llm` through the CLI is deferred there because of the cache side effect.
-  `tests/test_txmap.py` covers the internals: cleaner tables, the cascade, and
-  `LLMNamer` with a fake client.
-- This spec adds no tests. Verification is a review: each claim above can be
-  traced to `txmap/cli.py`, `banks.py`, `model.py` or `llm.py` at `cccb5d5`.
-  Where a behaviour test exists, it must agree.
+- `tests/behaviour/` asserts most of this contract through the CLI.
+  [SPEC-01-behaviour-tests.md](./SPEC-01-behaviour-tests.md) lists what it
+  covers, and `test_models.py` covers [Model values](#model-values---model-kindarg)
+  (every invalid value, chain order, old model files). A valid `llm:` entry
+  through the CLI is still untested there, because of the cache side effect.
+  `tests/test_txmap.py` covers the internals: cleaner tables, `--model` parsing,
+  the chain, and `LLMModel` with a fake client.
+- Verification is a review: each claim above can be traced to `txmap/cli.py`,
+  `banks.py` and `txmap/models/`. Where a behaviour test exists, it must agree.
 - Contract items that no behaviour test covers yet (candidates for a later delta):
   the exact stderr status lines, `exact-other-bank`, majority vote on conflicting
-  labels, the `eval` report format with `--folds`, exit code 2 for usage errors,
-  all of the LLM step, and the edge-case behaviour list.
+  labels, the exact `eval` report format, everything a valid `llm:` entry does,
+  and the edge-case behaviour list.
 
 ## Boundaries
 
@@ -384,27 +429,26 @@ length 120.
 
 ## Success Criteria
 
-- [ ] Every subcommand, argument, default, output format, stderr message and
+- [x] Every subcommand, argument, default, output format, stderr message and
       exit code in `txmap/cli.py` appears in this spec, and nothing appears here
       that the code doesn't do.
-- [ ] Every file format the tool reads or writes is described, including where
+- [x] Every file format the tool reads or writes is described, including where
       it lives by default.
-- [ ] What `--llm` sends off the machine, and what it writes to disk, is stated exactly.
-- [ ] Nothing here contradicts a passing behaviour test. The two expected-failure
-      tests in `tests/behaviour/test_map.py` are the only intentional divergence:
-      they describe planned behaviour, and this spec describes current behaviour.
-- [ ] No code changed. The only changes are under `spec/`, plus the updated
-      links in `CLAUDE.md` and `tasks/`.
+- [x] What an `llm:` model sends off the machine, and what it writes to disk, is stated exactly.
+- [x] Nothing here contradicts a passing behaviour test, and there are no
+      expected-failure tests left.
+- [x] No code changed by this spec itself. V1 changed only `spec/`, `CLAUDE.md`
+      and `tasks/`. V2's code changes belong to SPEC-02.
 
 ## Out of Scope (Deferred)
 
 - **Changing any edge-case behaviour.** Each change is a behaviour change and
   needs a delta spec.
-- **`map --model` required and no `--labels`.** This is already planned in
-  `SPEC-01-behaviour-tests.md` and needs its own delta spec.
 - **Other ideas in `.claude/prompts.md`:** `--version`, renaming `labels` to
-  `merchants`, multiple `--model` values, an LLM-as-model design, and an
-  option for the cache path.
+  `merchants`, and an option for the cache path.
+- **From SPEC-02:** new model kinds, `train --kind`, kind aliases (e.g. `nn`),
+  a way to hold out labels for `eval` (e.g. `txmap split`), and checking Claude
+  model ids against the API.
 - **A stable Python API.** Modules stay internal for now.
 - **README and ARCHITECTURE cross-links to this file.** Adding them is a docs
   edit and can follow once this spec is approved.
@@ -417,9 +461,12 @@ length 120.
    point is public, including how banks are added.
 3. **Edge cases are promises.** Every item under
    [Edge-case behaviour](#edge-case-behaviour) is part of the contract.
-4. **Confidence.** The cascade order and the confidence bands
+4. **Confidence.** Each model's answer and abstain rules and the confidence bands
    (1.0 / 0.95 / ≥0.7 / 0.5 / 0.0) are part of the contract. The exact
    similarity scores and the cleaning rules are tuning.
+5. **Chains (V2, from SPEC-02).** `map` and `eval` run the `--model` chain in
+   order and never train. `llm` entries go last. Kind names and the supported
+   Claude models are public, and are defined only in `txmap/constants.py`.
 
 ## Open Questions
 

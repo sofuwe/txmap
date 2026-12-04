@@ -3,26 +3,28 @@
 Pipeline:
   normalize  raw bank export(s)  -> standard CSV (Bank,TransactionID,Date,Amount)
   map        standard CSV        -> labels draft (Bank,TransactionID,MerchantName)
+  train      labels              -> nearest-neighbour model file
+  eval       labels + models     -> accuracy of the chain of models
 """
 
 import argparse
 import contextlib
 import csv
-import os
 import sys
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor
 
 from .banks import BANKS, STANDARD_COLUMNS, detect
-from .llm import DEFAULT_MODEL as LLM_DEFAULT_MODEL
-from .model import Model
+from .constants import LLM, LLM_MODELS, NEAREST_NEIGHBOUR
+from .models import ModelSpecError, parse_chain
+from .models.chain import Chain
+from .models.nearest_neighbour import NearestNeighbour
 
-DATA_OUT_DIR = os.path.join(os.path.dirname(__file__), "data/out")
-EXAMPLE_LABELS = os.path.join(DATA_OUT_DIR, "labels.example.csv")
-# Your own labels.csv (git-ignored) is used when present; otherwise the committed sample.
-_PRIVATE_LABELS = os.path.join(DATA_OUT_DIR, "labels.csv")
-DEFAULT_LABELS = _PRIVATE_LABELS if os.path.exists(_PRIVATE_LABELS) else EXAMPLE_LABELS
-
+MODEL_HELP = (
+    "a model to run, as KIND:ARG; repeat to chain them (first answer wins). "
+    f"{NEAREST_NEIGHBOUR}:PATH is a file from `txmap train`; "
+    f"{LLM}:CLAUDE_MODEL asks Claude ({', '.join(LLM_MODELS)}) and sends descriptors to the Anthropic API. "
+    "LLM entries go last"
+)
 MAP_COLUMNS = ["Bank", "TransactionID", "MerchantName"]
 
 
@@ -65,36 +67,19 @@ def cmd_normalize(args):
             print(f"{path}: {n} transactions ({bank})", file=sys.stderr)
 
 
-def load_model(args):
-    if args.model:
-        return Model.load(args.model)
-    return Model.train(read_labels(args.labels or DEFAULT_LABELS))
-
-
-def make_namer(args):
-    if not args.llm:
-        return None
-    from .llm import LLMNamer
-
-    return LLMNamer(model=args.llm_model)
-
-
-def predict_all(model, pairs, namer):
-    """Predict [(bank, raw)] in order. LLM calls are slow, so run them in parallel."""
-    if not namer:
-        return [model.predict(b, r) for b, r in pairs]
+def load_chain(args):
+    """Parse and check every --model value (a usage error, before any file is read), then load the models."""
     try:
-        with ThreadPoolExecutor(max_workers=8) as pool:
-            return list(pool.map(lambda p: model.predict(*p, namer=namer), pairs))
-    finally:
-        namer.save()
+        specs = parse_chain(args.model)
+    except ModelSpecError as e:
+        args.parser.error(str(e))
+    return Chain.from_specs(specs)
 
 
 def cmd_map(args):
-    model = load_model(args)
-    namer = make_namer(args)
+    chain = load_chain(args)
     rows = list(read_normalized(args.input))
-    preds = predict_all(model, [(r["Bank"], r["TransactionID"]) for r in rows], namer)
+    preds = chain.predict_all([(r["Bank"], r["TransactionID"]) for r in rows])
     review = {}
     with _open_out(args.output) as out:
         w = csv.DictWriter(out, fieldnames=MAP_COLUMNS)
@@ -119,44 +104,34 @@ def cmd_map(args):
 
 
 def cmd_train(args):
-    Model.train(read_labels(args.labels)).save(args.output)
+    NearestNeighbour.train(read_labels(args.labels)).save(args.output)
     print(f"saved model to {args.output}", file=sys.stderr)
 
 
 def cmd_eval(args):
-    """K-fold over distinct normalized descriptors: measures accuracy on descriptors the model
-    has NOT seen (the hard case). Repeats of a seen descriptor are trivially correct."""
-    from .banks import clean
-
+    """Score a chain of models on a labelled file. Never trains: pass labels the models weren't trained on."""
+    chain = load_chain(args)
     rows = read_labels(args.labels)
-    keys = sorted({(b.lower(), clean(b, r)) for b, r, _ in rows})
-    fold_of = {k: i % args.folds for i, k in enumerate(keys)}
-    namer = make_namer(args)
-    correct = total = 0
-    wrong = []
+    if not rows:
+        sys.exit(f"error: {args.labels} has no labelled rows to evaluate")
+    preds = chain.predict_all([(b, r) for b, r, _ in rows])
+    correct = 0
+    misses = []
     by_src, ok_by_src = Counter(), Counter()
-    for fold in range(args.folds):
-        train = [x for x in rows if fold_of[(x[0].lower(), clean(x[0], x[1]))] != fold]
-        test = [x for x in rows if fold_of[(x[0].lower(), clean(x[0], x[1]))] == fold]
-        model = Model.train(train)
-        preds = predict_all(model, [(b, r) for b, r, _ in test], namer)
-        for (bank, raw, truth), (pred, conf, src) in zip(test, preds):
-            total += 1
-            by_src[src] += 1
-            if pred.casefold() == truth.casefold():
-                correct += 1
-                ok_by_src[src] += 1
-            else:
-                wrong.append((raw.strip(), truth, pred, src))
-    print(
-        f"unseen-descriptor accuracy: {correct}/{total} = {correct / total:.1%} "
-        f"({len(keys)} distinct descriptors, {args.folds}-fold)"
-    )
+    for (bank, raw, truth), (pred, _, src) in zip(rows, preds):
+        by_src[src] += 1
+        if pred.casefold() == truth.casefold():
+            correct += 1
+            ok_by_src[src] += 1
+        else:
+            misses.append((raw.strip(), truth, pred, src))
+    distinct = len({(b, r.strip()) for b, r, _ in rows})
+    print(f"accuracy: {correct}/{len(rows)} = {correct / len(rows):.1%} ({distinct} distinct descriptors)")
     print("  by source: " + ", ".join(f"{s} {ok_by_src[s]}/{n}" for s, n in by_src.most_common()))
-    if namer:
-        print(f"  LLM: {namer.calls} API calls ({args.llm_model}); the rest came from the cache")
+    for llm in chain.llms:
+        print(f"  LLM: {llm.calls} API calls ({llm.claude_model}); the rest came from the cache")
     if args.verbose:
-        for raw, truth, pred, src in wrong:
+        for raw, truth, pred, src in misses:
             print(f"  {raw!r}: expected {truth!r}, got {pred!r} [{src}]")
 
 
@@ -179,34 +154,25 @@ def main(argv=None):
     m = sub.add_parser("map", help="add MerchantName to a normalized CSV, producing a labels draft")
     m.add_argument("input", help="normalized CSV from `txmap normalize`")
     m.add_argument("-o", "--output")
-    m.add_argument("--model", help="trained model JSON (default: train from labels)")
-    m.add_argument("--labels", help="labels CSV to train from (default: data/out/labels.csv, else the example)")
+    m.add_argument("--model", action="append", metavar="KIND:ARG", help=MODEL_HELP)
     m.add_argument("--review", help="write low-confidence descriptors here for labelling")
     m.add_argument("--min-confidence", type=float, default=0.7)
-    m.add_argument(
-        "--llm", action="store_true", help="name unmatched descriptors with Claude (sends them to the Anthropic API)"
-    )
-    m.add_argument("--llm-model", default=LLM_DEFAULT_MODEL, help="Claude model for --llm")
-    m.set_defaults(fn=cmd_map)
+    m.set_defaults(fn=cmd_map, parser=m)
 
     # COMMAND: `train`
     #
     t = sub.add_parser("train", help="train a model from a labels CSV (Bank,TransactionID,MerchantName)")
     t.add_argument("labels")
-    t.add_argument("-o", "--output", default="model.json")
+    t.add_argument("-o", "--output", default="nearest_neighbour.json")
     t.set_defaults(fn=cmd_train)
 
     # COMMAND: `eval`
     #
-    e = sub.add_parser("eval", help="cross-validated accuracy on a labels CSV")
-    e.add_argument("labels", nargs="?", default=DEFAULT_LABELS)
-    e.add_argument("--folds", type=int, default=5)
-    e.add_argument("-v", "--verbose", action="store_true")
-    e.add_argument(
-        "--llm", action="store_true", help="name unmatched descriptors with Claude (sends them to the Anthropic API)"
-    )
-    e.add_argument("--llm-model", default=LLM_DEFAULT_MODEL, help="Claude model for --llm")
-    e.set_defaults(fn=cmd_eval)
+    e = sub.add_parser("eval", help="accuracy of a chain of models on a labels CSV (it never trains)")
+    e.add_argument("labels", help="labels CSV to score; use rows the models were not trained on")
+    e.add_argument("--model", action="append", metavar="KIND:ARG", help=MODEL_HELP)
+    e.add_argument("-v", "--verbose", action="store_true", help="list every miss")
+    e.set_defaults(fn=cmd_eval, parser=e)
 
     args = p.parse_args(argv)
     args.fn(args)

@@ -1,57 +1,126 @@
-# Tasks: Behaviour Tests — V1
+# Tasks: Model Chain
 
-Spec: [SPEC-01-behaviour-tests.md](../spec/SPEC-01-behaviour-tests.md) · Plan: [plan.md](./plan.md)
+Spec: [SPEC-02-model-chain.md](../spec/SPEC-02-model-chain.md) · Plan: [plan.md](./plan.md)
 
-Shorthand: `BT` = `uv run python -m unittest discover -s tests/behaviour -t . -v`
+**Shorthand:**
 
-- [x] **1. Foundation + Normalize**
-  - Acceptance: the `tests/behaviour/` package exists, with the `__init__.py` docstring (purpose, reading order) and `helpers.py` (`cmd`, `BehaviourTest` with the generated-path cleanup, `rows`/`merchants`/`review` readers). The fixtures from the plan's table are committed. The `.gitignore` entries are added. `test_normalize.py` covers all 7 Normalize bullets.
-  - Verify: `BT` passes. Run it twice, then `git status` shows only the new committed files (no generated outputs). `grep -rn "import txmap\|from txmap" tests/behaviour` returns nothing.
-  - Files: `tests/behaviour/__init__.py`, `tests/behaviour/helpers.py`, `tests/behaviour/test_normalize.py`, `tests/behaviour/data/raw/{td,meridiancu,unknown-bank}.csv`, `tests/behaviour/data/out/labels.csv`, `.gitignore`
+- `ALL` = `uv run python -m unittest && uv run ruff check . && uv run ruff format --check`
+- `BT` = `uv run python -m unittest discover -s tests/behaviour -t . -v`
+- `BASE` = the scratchpad folder from task 0
 
-- [x] **2. Train**
-  - Acceptance: `test_train.py` covers both Train bullets (deterministic model file; every label is recovered by `map --model`).
-  - Verify: `BT` passes.
-  - Files: `tests/behaviour/test_train.py`
+- [x] **0. Baseline outputs**: saved from `949a949` in the session scratchpad `baseline/`. The `[nn, llm]` baseline comes from `llm_baseline.py` (fake client: answers `LLM <raw>`, refuses `ZQXW`) and records predictions plus full request payloads.
+  - Acceptance: with the current code, save into a scratchpad folder (not the repo):
+    - the draft and review from `map --model` on the behaviour data and on `all.example.csv`
+    - the same with `--llm`, using the fake client through a small script
+    - the current `eval -v` report on `labels.example.csv`, kept for reference
+  - Verify: the files exist, and `git status` shows no new files.
+  - Files: none in the repo.
 
-- [x] **3. Map**
-  - Acceptance: `test_map.py` covers all 12 Map bullets. The 2 planned ones are `@unittest.expectedFailure` with a pointer comment. `setUp` arranges normalize + train with `cmd(...)`.
-  - Verify: `BT` passes with exactly 2 expected failures. `txmap/data/out/labels.csv` is unchanged (it's guarded by the test itself).
-  - Files: `tests/behaviour/test_map.py`
+- [x] **1. Internal refactor into `txmap/models/`** (CLI unchanged). Done: drafts, reviews, the model file, the `eval -v` report and every LLM request payload are byte-identical to the baseline. The `[nn, llm]` equivalence was checked against the baseline script rather than a unit test, because the old class no longer exists.
+  - Acceptance:
+    - `txmap/constants.py` holds the kind names and `LLM_MODELS`.
+    - `txmap/models/{__init__,chain,nearest_neighbour,llm}.py` exist. `model.py` and `llm.py` are removed.
+    - The nearest-neighbour model abstains below the threshold. The chain owns the fallback.
+    - The LLM model gets its examples through `context`. There is one shared `LLMCache`.
+    - `cli.py` still offers today's flags, by mapping `--llm`/`--llm-model` onto a chain internally.
+    - Unit tests import from the new modules. New tests cover: abstain cases; an
+      `[nn, llm]` chain equal to the old cascade (fake client); an LLM-only chain
+      sending no examples; two `llm` entries sharing the cache.
+  - Verify: `ALL` passes, and `BT` is unchanged (the same 2 expected failures). A
+    `map` re-run is byte-identical to `BASE`. `grep -rn "claude-" txmap --include=*.py`
+    finds model ids only in `constants.py`.
+  - Files: `txmap/constants.py`, `txmap/models/*.py`, `txmap/cli.py`, `tests/test_txmap.py`. This is over the
+    ~5-file guideline because it's a move.
 
-- [x] **4. Review**
-  - Acceptance: `test_review.py` covers all 4 Review bullets.
-  - Verify: `BT` passes.
-  - Files: `tests/behaviour/test_review.py`
+- [x] **2. `--model` value parsing and chain validation** (engine only). Done: `parse_chain()` is the entry point (the required check, then each value, then the order). The "move it to the end" hint spells out the reordered `--model` flags instead of `<other models>`.
+  - Acceptance:
+    - `parse_model_value()` and `validate_chain()` in `txmap/models/__init__.py`
+      raise `ModelSpecError` with the exact messages from the spec's
+      "Invalid values" table and the "`llm` entries go last" block.
+    - They split on the first `:`, require both parts, check `LLM_MODELS`, and
+      never touch files or the network.
+  - Verify: `ALL` passes. There is a unit test for every row of the table, plus a
+    path that contains `:`.
+  - Files: `txmap/models/__init__.py`, `tests/test_txmap.py`.
 
-- [x] **5. Eval**
-  - Acceptance: `labels-eval.csv` is committed. `test_eval.py` covers all 3 Eval bullets.
-  - Verify: `BT` passes.
-  - Files: `tests/behaviour/data/out/labels-eval.csv`, `tests/behaviour/test_eval.py`
+- [x] **3. `train` writes `"kind"`, and model files are renamed**. Done: the default-name behaviour test writes `./nearest_neighbour.json` at the repo root and deletes it afterwards. It skips if that file already exists.
+  - Acceptance:
+    - `train` writes `{"kind": "nearest-neighbour", "entries": …}`, with
+      `nearest_neighbour.json` as the default `-o`.
+    - Loading checks `"kind"`: missing is accepted, and a mismatch exits 1 with the spec's message.
+    - `model.example.json` is replaced by `nearest_neighbour.example.json`, regenerated by `train`.
+    - `.gitignore` is updated.
+    - Behaviour tests use `nearest_neighbour.json` paths (still the old `--model <file>` syntax for now).
+    - `test_train.py` asserts the `"kind"` field and the new default name.
+  - Verify: `ALL` passes. `git status` shows the renamed example and no stray `model.json`.
+  - Files: `txmap/models/nearest_neighbour.py`, `txmap/cli.py`,
+    `txmap/data/models/nearest_neighbour.example.json`, `.gitignore`,
+    `tests/behaviour/test_{train,map,review,samples}.py`.
 
-- [x] **6. Shipped samples**
-  - Acceptance: `test_samples.py` covers all 3 Samples bullets. Commands read `txmap/data/*.example.*`, and outputs go only to `tests/behaviour/data/`.
-  - Verify: `BT` passes.
-  - Files: `tests/behaviour/test_samples.py`
+- [x] **4. `map` runs a chain from `--model kind:arg`**. Done: drafts and reviews are byte-identical to `BASE` (also when loading the old, kind-less model file). `[nn, llm]` through `parse_chain` + `Chain.from_specs` gives the same predictions and the same 3 requests. `test_labels_are_not_accepted_by_map` now uses the `nearest-neighbour:` syntax and asserts exit 2, so it fails for the right reason.
+  - Acceptance:
+    - `map --model` is required and repeatable, and parsed through task 2's
+      functions (exit 2 via `parser.error`).
+    - `--labels`, `--llm` and `--llm-model` are removed from `map`.
+    - LLM error messages name the entry (`--model llm:<model> needs …`).
+    - Behaviour tests switch to `--model nearest-neighbour:<file>`. The 2
+      expected failures become normal tests.
+    - Unit `MapTest` trains first, then passes `--model`.
+  - Verify: `ALL` passes with 0 expected failures. `map` outputs with the new
+    syntax are byte-identical to `BASE` (with and without the fake `llm`).
+  - Files: `txmap/cli.py`, `txmap/models/llm.py`, `tests/behaviour/test_{map,review,train,samples}.py`, `tests/test_txmap.py`.
 
-- [x] **7. Docs**
-  - Acceptance: one line in the README's "Run the tests" block (the `BT` command). One paragraph in CLAUDE.md: what `tests/behaviour/` is, that it must stay free of `txmap` imports, and to update it together with README when the contract changes on purpose.
-  - Verify: read both diffs.
-  - Files: `README.md`, `CLAUDE.md`
+- [x] **5. `eval` scores a chain and never trains**. Done: `eval.example.csv` holds 14 rows written as a later month's export (the sample exports are fully labelled already, so the spec text was adjusted). The sample report is 11/14: 5 exact, 2 exact-other-bank, 3 similar, 1 correct fallback, 3 misses. Added the `labels-empty.csv` fixture and a `test_samples.py` check backing the README demo.
+  - Acceptance:
+    - `eval LABELS --model … [-v]`: `LABELS` and `--model` are required. `--folds`,
+      `--llm` and `--llm-model` are removed.
+    - The report matches the spec: `accuracy:`, by source, one `LLM:` line per
+      entry, and `-v` misses in file order.
+    - A header-only file exits 1 with its message.
+    - `DEFAULT_LABELS` / `EXAMPLE_LABELS` defaults are removed from the CLI.
+    - `txmap/data/out/eval.example.csv` is committed (held-out rows, at least one
+      `similar` hit and at least one miss), with a `.gitignore` exception.
+    - `test_eval.py` is rewritten per the spec. This drops the uncommitted debug
+      `print` currently in it.
+  - Verify: `ALL` passes. Running
+    `uv run txmap eval txmap/data/out/eval.example.csv --model nearest-neighbour:txmap/data/models/nearest_neighbour.example.json -v`
+    shows a `similar` hit and a miss.
+  - Files: `txmap/cli.py`, `txmap/data/out/eval.example.csv`, `.gitignore`, `tests/behaviour/test_eval.py`, `tests/test_txmap.py`.
 
-- [x] **8. Mutation check + final verification**
-  - Acceptance: each of these mutations, applied alone, makes at least one test in the matching file fail, and is then reverted:
-    1. disable fuzzy matching (`THRESHOLD` out of reach) → `test_map`
-    2. flip the TD money-out sign → `test_normalize`
-    3. drop the `--bank` hint from the undetectable-export error → `test_normalize`
-    4. invert the review cutoff comparison → `test_review`
-    5. make training depend on label order (e.g. shuffle entries) → `test_train`
-  - Verify:
-    - `git diff --exit-code txmap/` is clean.
-    - The full `uv run python -m unittest` passes (2 expected failures).
-    - `uv run ruff check . && uv run ruff format --check` is clean.
-    - `BT` takes under 30 s.
-    - A `txmap/data/` listing (paths and mtimes) before and after the run is identical.
-    - `git status` shows only the intended files.
-    - Pasting 3 sample `cmd(...)` strings into a shell from the repo root works.
-  - Files: none changed at the end (mutations are temporary)
+- [x] **6. Behaviour tests: invalid values and chains**. Done: committed fixtures are `models/fixture-{without,other}-kind.json` (kept by `clear_generated` and `.gitignore`) and `out/labels-conflict.csv`. A mutation check (chain-order validation switched off) made the invalid-values test fail for both `map` and `eval`.
+  - Acceptance: a new `tests/behaviour/test_models.py` covers:
+    - every invalid-value case against both `map` and `eval` (exit 2, the
+      message names the value and a fix, no output file is written)
+    - `llm` before another model
+    - removed flags
+    - two separately trained models, where the first one's answer wins and the
+      second answers when the first abstains
+    - an old `model.json` without `"kind"` still mapping
+    - a kind mismatch exiting 1
+
+    New committed label fixtures are added if needed. The file's docstring is added
+    to the reading order in `tests/behaviour/__init__.py`.
+  - Verify: `BT` passes. `grep -rn "import txmap\|from txmap" tests/behaviour` is empty. No test needs the network.
+  - Files: `tests/behaviour/test_models.py`, `tests/behaviour/__init__.py`, `tests/behaviour/data/out/*.csv` (fixtures), `.gitignore` (if needed).
+
+- [x] **7. Docs and demo**. Done: README, ARCHITECTURE.md (diagram and text) and CLAUDE.md are rewritten for the chain. The demo is normalize → train → map → eval, and the GIF was re-recorded (389 frames, 41.6s) and its key frames checked. One `eval.example.csv` row was shortened to fit the GIF's 96 columns. README commands were run with outputs in the scratchpad; the `llm` example was not run (network and the cache file). ARCHITECTURE's old k-fold accuracy figures (60.5% / 79.0% on private labels) were removed, not replaced.
+  - Acceptance:
+    - README, ARCHITECTURE.md (diagram and text) and CLAUDE.md describe the chain,
+      the `kind:arg` syntax, train → map → eval, and the held-out-data warning.
+    - None of them mention `--llm`, `--labels` (for `map`), `--folds`, default
+      labels or `model.json`, except for old-file compatibility.
+    - `scripts/make_demo_gif.py` runs train → map → eval on the shipped samples.
+    - `docs/demo.gif` is re-recorded, and the README's demo text and accuracy figure match it.
+  - Verify: `grep -rn -e "--llm\b" -e "--folds" -e "model\.json" README.md ARCHITECTURE.md CLAUDE.md scripts` returns only intended hits. Every README command is run by hand. View the GIF.
+  - Files: `README.md`, `ARCHITECTURE.md`, `CLAUDE.md`, `scripts/make_demo_gif.py`, `docs/demo.gif`.
+
+- [x] **8. Fold into SPEC-00 and final verification**. Done: SPEC-00 is now V2 (new "Model values" section, map/train/eval rewritten, chain prediction contract, "LLM model" section, edge cases 3, 4 and 7 updated, Default labels removed). SPEC-01 has an "Update" note, and SPEC-02 is `Status: implemented` with every criterion ticked. The criterion-6 check found a hardcoded `llm:claude-haiku-5-5` example in `models/__init__.py`, which moved to `constants.LLM_EXAMPLE_MODEL`.
+  - Acceptance:
+    - SPEC-00 is bumped to V2: map, eval, train, the model file, the prediction
+      contract (now a chain), the LLM step, and the edge cases (3 removed, 4
+      updated, 7 renamed). The Default labels section is removed.
+    - SPEC-01 notes that its planned `map` contract has shipped.
+    - SPEC-02 `Status: implemented`.
+    - Every Success Criteria box in SPEC-02 is ticked.
+  - Verify: `ALL` passes. Each SPEC-02 success criterion has been checked one by one.
+  - Files: `spec/SPEC-00-interface.md`, `spec/SPEC-01-behaviour-tests.md`, `spec/SPEC-02-model-chain.md`, `tasks/todo.md`.

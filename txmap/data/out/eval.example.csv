@@ -1,0 +1,15 @@
+Bank,TransactionID,MerchantName
+td,DOLLARAMA #2210   _F,Dollarama
+td,METRO  412        _F,Metro
+td,MOBIL@  - 8820    _F,Mobil
+meridiancu,POS Purchase Dollarama 2210 Markham Onca,Dollarama
+meridiancu,POS Purchase Metro 412 Toronto Onca,Metro
+td,SHOPPERS DRUG MRT _F,Shoppers Drug Mart
+td,WALMART STORE#3 _F,Walmart
+td,GOOGLE *YouTubePrem _V,YouTube
+meridiancu,POS Purchase Bulk Barn 476 Mississ,Bulk Barn
+meridiancu,POS Purchase Bulk Bar Toronto Onca,Bulk Barn
+td,TIM HORTONS #2231 _F,Tim Hortons
+td,LONGOS #014       _F,Longo's
+td,NETFLIX.COM       _V,Netflix
+meridiancu,POS Purchase Costco Whsl 535 Toronto Onca,Costco

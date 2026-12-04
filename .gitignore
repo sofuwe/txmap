@@ -5,6 +5,7 @@
 # Project - Data
 txmap/data/out/*
 !txmap/data/out/labels.example.csv
+!txmap/data/out/eval.example.csv
 !txmap/data/raw/
 txmap/data/raw/*
 !txmap/data/raw/*.example.csv
@@ -13,7 +14,7 @@ txmap/data/normalized/*
 !txmap/data/normalized/all.example.csv
 !txmap/data/models/
 txmap/data/models/*
-!txmap/data/models/model.example.json
+!txmap/data/models/nearest_neighbour.example.json
 
 # Python
 __pycache__/
@@ -45,5 +46,6 @@ tests/behaviour/data/normalized/*
 !tests/behaviour/data/normalized/.gitkeep
 tests/behaviour/data/models/*
 !tests/behaviour/data/models/.gitkeep
+!tests/behaviour/data/models/fixture-*.json
 tests/behaviour/data/out/*
 !tests/behaviour/data/out/labels*.csv
