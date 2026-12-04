@@ -1,6 +1,6 @@
 # Spec: Behaviour Tests — V1
 
-Status: approved (rev 3: `cmd` runs through `uv`; everything lives under `tests/behaviour/`)
+Status: shipped (rev 3: `cmd` runs through `uv`; everything lives under `tests/behaviour/`). Partly superseded by [SPEC-02-model-chain.md](./SPEC-02-model-chain.md): the commands below use the current `--model nearest-neighbour:<file>` forms, but the "planned" `map` wording is history.
 
 ## Objective
 
@@ -10,14 +10,14 @@ Add tests that describe what `txmap` does from a user's point of view, so they:
 2. **Serve as documentation you can run.** Reading the tests in pipeline order explains `normalize` → `train` → `map` → review → `eval`. In every test, the **act** step is a command you can copy into a shell and run from the repo root exactly as written:
 
    ```python
-   cmd("uv run txmap train tests/behaviour/data/out/labels.csv -o tests/behaviour/data/models/model.json")
+   cmd("uv run txmap train tests/behaviour/data/out/labels.csv -o tests/behaviour/data/models/nearest_neighbour.json")
    ```
 
-"Implementation-agnostic" means the tests only use the **public contract**: CLI arguments, input and output file formats, exit codes and messages. They don't know about cleaners, keys, trigrams, TF-IDF, cascade confidence values, or module and function names. You should be able to rewrite `banks.py` or `model.py`, swap the model, or rename modules, and these tests still pass.
+"Implementation-agnostic" means the tests only use the **public contract**: CLI arguments, input and output file formats, exit codes and messages. They don't know about cleaners, keys, trigrams, TF-IDF, confidence values, or module and function names. You should be able to rewrite `banks.py` or `txmap/models/`, swap the model, or rename modules, and these tests still pass.
 
-The spec describes the **planned** contract for `map`: `--model` is required and there is no more training on the fly. That change isn't built yet, so the tests for it are written now and marked as expected failures until it lands (see Testing Strategy).
+The spec was written for a **planned** contract for `map`: `--model` is required and there is no more training on the fly. That change wasn't built yet, so its tests were written first and marked as expected failures until it landed (see Testing Strategy). It has since shipped (see the update below).
 
-> **Update (shipped in [SPEC-02-model-chain.md](./SPEC-02-model-chain.md)).** The planned `map` contract has landed: `--model KIND:ARG` is required, and `map` and `eval` never train. The two expected-failure tests in `test_map.py` are now normal tests, so the suite has no expected failures. SPEC-02 also changed the act steps: `--model <file>` became `--model nearest-neighbour:<file>`, `model.json` became `nearest_neighbour.json`, and `test_eval.py` now scores a trained model instead of cross-validating. It also added `test_models.py`. The rest of this spec is kept as written for the record. The current contract is [SPEC-00](./SPEC-00-interface.md).
+> **Update (shipped in [SPEC-02-model-chain.md](./SPEC-02-model-chain.md)).** The planned `map` contract has landed: `--model KIND:ARG` is required, and `map` and `eval` never train. The two expected-failure tests in `test_map.py` are now normal tests, so the suite has no expected failures. SPEC-02 also changed the act steps: `--model <file>` became `--model nearest-neighbour:<file>`, `model.json` became `nearest_neighbour.json`, and `test_eval.py` now scores a trained model instead of cross-validating. It also added `test_models.py`. The commands in this spec now show the current forms. The planned-behaviour wording elsewhere is kept as written for the record. The current contract is [SPEC-00](./SPEC-00-interface.md).
 
 **Who it's for:** the maintainer (refactoring safely) and a new contributor (learning what the tool promises, by reading tests and pasting their commands).
 
@@ -34,7 +34,7 @@ uv run python -m unittest                                       # whole suite (u
 uv run ruff check . && uv run ruff format --check               # lint
 
 # Any act step, by hand, from the repo root, exactly as it appears in a test:
-uv run txmap train tests/behaviour/data/out/labels.csv -o tests/behaviour/data/models/model.json
+uv run txmap train tests/behaviour/data/out/labels.csv -o tests/behaviour/data/models/nearest_neighbour.json
 ```
 
 ## Project Structure
@@ -44,18 +44,18 @@ Everything for this suite lives under `tests/behaviour/`. One test file per pipe
 ```
 tests/behaviour/__init__.py                → package docstring: what this suite is, the order to read the files in
 tests/behaviour/helpers.py                 → cmd(), BehaviourTest base class, CSV read helpers (no txmap logic)
-tests/behaviour/test_normalize.py          → 1. raw exports → standard CSV
-tests/behaviour/test_train.py              → 2. labels → model file
-tests/behaviour/test_map.py                → 3. standard CSV + model → labels draft
-tests/behaviour/test_review.py             → 4. uncertain guesses → review CSV
-tests/behaviour/test_eval.py               → 5. labels → unseen-descriptor accuracy
+tests/behaviour/test_normalize.py          → 1. raw exports → normalized CSV
+tests/behaviour/test_train.py              → 2. merchant names → model file
+tests/behaviour/test_map.py                → 3. normalized CSV + model → draft
+tests/behaviour/test_review.py             → 4. uncertain predictions → review file
+tests/behaviour/test_eval.py               → 5. merchant names → accuracy on a model's unseen descriptors
 tests/behaviour/test_samples.py            → 6. the repo's shipped *.example.* files work end to end
 
 tests/behaviour/data/raw/td.csv            → committed: TD export (no header) with every TD scenario row
 tests/behaviour/data/raw/meridiancu.csv    → committed: Meridian export with every Meridian scenario row
 tests/behaviour/data/raw/unknown-bank.csv  → committed: a CSV no bank recognises
-tests/behaviour/data/out/labels.csv        → committed: the labels the model learns from
-tests/behaviour/data/out/labels-eval.csv   → committed: labels with one row that can't be guessed when held out
+tests/behaviour/data/out/labels.csv        → committed: the merchant names the model learns from
+tests/behaviour/data/out/labels-eval.csv   → committed: merchant names with one row that can't be predicted when held out
 tests/behaviour/data/normalized/           → generated (git-ignored)
 tests/behaviour/data/models/               → generated (git-ignored)
 tests/behaviour/data/out/* (other files)   → generated drafts and reviews (git-ignored)
@@ -86,13 +86,15 @@ class Map(BehaviourTest):
             "uv run txmap normalize tests/behaviour/data/raw/td.csv tests/behaviour/data/raw/meridiancu.csv"
             " -o tests/behaviour/data/normalized/all.csv"
         )
-        cmd("uv run txmap train tests/behaviour/data/out/labels.csv -o tests/behaviour/data/models/model.json")
+        cmd(
+            "uv run txmap train tests/behaviour/data/out/labels.csv -o tests/behaviour/data/models/nearest_neighbour.json"
+        )
 
     def test_same_merchant_is_recognised_across_banks(self):
-        """Mobil is only labelled from TD, but a Meridian Mobil purchase still maps to it."""
+        """Mobil is only in the merchant names file for TD, but a Meridian Mobil purchase still maps to it."""
         cmd(
             "uv run txmap map tests/behaviour/data/normalized/all.csv"
-            " --model tests/behaviour/data/models/model.json -o tests/behaviour/data/out/draft.csv"
+            " --model nearest-neighbour:tests/behaviour/data/models/nearest_neighbour.json -o tests/behaviour/data/out/draft.csv"
         )
 
         names = merchants("tests/behaviour/data/out/draft.csv")
@@ -108,49 +110,49 @@ class Map(BehaviourTest):
 ## Testing Strategy
 
 - **Level:** end-to-end through the CLI only. Unit-level detail, like the raw-descriptor → key tables, stays in `tests/test_txmap.py`.
-- **Isolation:** each test starts from cleared generated paths and passes every input path explicitly, so results don't depend on this machine's `txmap/data/out/labels.csv`. No network.
-- **Assert on contracts, not incidentals.** Assert exact columns and values. Assert that confidence is below the cutoff, not its exact number. Assert that error messages mention the remedy (`--bank`, `normalize`, `train`), not their exact wording. `uv` can print its own warnings to stderr, so never assert that stderr is empty.
+- **Isolation:** each test starts from cleared generated paths and passes every input path explicitly, so results don't depend on this machine's `txmap/data/out/labels.csv` (your merchant names file). No network.
+- **Assert on contracts, not incidentals.** Assert exact columns and values. Assert that confidence is below the review threshold, not its exact number. Assert that error messages mention the remedy (`--bank`, `normalize`, `train`), not their exact wording. `uv` can print its own warnings to stderr, so never assert that stderr is empty.
 - **Planned behaviour not built yet** is marked `@unittest.expectedFailure`, with a comment pointing to the planned change. The suite stays green. When the feature lands, those tests report "unexpected success", which is the signal to remove the decorator.
 - **Runtime:** under 30 seconds for the behaviour suite on a laptop. `uv run` adds startup time to each process, and there are about 3 processes per test.
 
 ## Behaviours to cover
 
 1. **Normalize** (`test_normalize.py`)
-   - TD export → standard rows: money out negative, money in positive, ISO dates, description kept exactly.
-   - Meridian export (header with stray spaces, timestamps, signed amounts) → standard rows.
-   - Several exports, including mixed banks, → one header, then each file's rows in the order the files were given.
-   - The bank is detected automatically, and `--bank <same bank>` gives the same output.
+   - TD export → normalized rows: money out negative, money in positive, ISO dates, descriptor kept exactly.
+   - Meridian export (header with stray spaces, timestamps, signed amounts) → normalized rows.
+   - Several exports, including mixed FIs, → one header, then each file's rows in the order the files were given.
+   - The FI is detected automatically, and `--bank <same FIID>` gives the same output.
    - With no `-o`, output goes to stdout.
    - An unrecognised export → non-zero exit, and the message suggests `--bank`.
-   - An unknown `--bank` value → non-zero exit, and the message lists the supported banks.
+   - An unknown `--bank` value → non-zero exit, and the message lists the supported FIs.
 2. **Train** (`test_train.py`)
-   - Training is deterministic: the same labels give an identical model file.
-   - A trained model gives every labelled description its label.
+   - Training is deterministic: the same merchant names give an identical model file.
+   - A trained model gives every descriptor in the merchant names file its merchant name.
 3. **Map** (`test_map.py`)
-   - A labelled description gets its label.
+   - A descriptor in the merchant names file gets its merchant name.
    - Noise such as store or branch numbers doesn't change the match.
-   - The same merchant is recognised across banks.
-   - Near-miss or truncated descriptions still match.
-   - An unknown description gets a readable, non-empty name derived from the description.
-   - The draft has one row per input row, in the same order, with descriptions exactly as given (duplicates kept).
-   - The draft is a valid labels file: training on it and mapping again reproduces the same names, with nothing in review.
+   - The same merchant is recognised across FIs.
+   - Near-miss or truncated descriptors still match.
+   - An unknown descriptor gets a readable, non-empty name derived from the descriptor.
+   - The draft has one row per input row, in the same order, with descriptors exactly as given (duplicates kept).
+   - The draft is a valid merchant names file: training on it and mapping again reproduces the same names, with nothing in review.
    - With no `-o`, output goes to stdout.
-   - A raw bank export passed to `map` → non-zero exit, and the message points to `normalize`.
+   - A raw export passed to `map` → non-zero exit, and the message points to `normalize`.
    - `map` never writes the private `txmap/data/out/labels.csv`.
    - **Planned (expected failure), shipped in SPEC-02:** `map` without `--model` → non-zero exit, and the message points to `train`.
    - **Planned (expected failure), shipped in SPEC-02:** `map --labels ...` is no longer accepted (no training on the fly).
 4. **Review** (`test_review.py`)
-   - Only uncertain guesses are listed, with columns `Bank,TransactionID,MerchantName,Confidence`.
-   - Each description is listed once.
-   - Uncertain guesses are flagged on stderr even without `--review`.
+   - Only uncertain predictions are listed, with columns `Bank,TransactionID,MerchantName,Confidence`.
+   - Each descriptor is listed once.
+   - Uncertain predictions are flagged on stderr even without `--review`.
    - `--min-confidence` moves the cutoff: `1` sends everything except exact matches to review, and `0` sends nothing.
 5. **Eval** (`test_eval.py`)
-   - Reports an accuracy figure over every labelled row (`n/N`, where N is the number of label rows).
+   - Reports an accuracy figure over every row (`n/N`, where N is the number of rows in the merchant names file).
    - `-v` lists each miss with the expected and actual names. Without `-v`, misses aren't listed.
    - Output is identical on every run.
 6. **Shipped samples** (`test_samples.py`; commands run on `txmap/data/*.example.*`, outputs go to `tests/behaviour/data/`)
    - Normalizing `meridiancu.example.csv` and `td.example.csv` reproduces `all.example.csv`.
-   - `model.example.json` gives the same draft as a model freshly trained on `labels.example.csv`.
+   - `nearest_neighbour.example.json` gives the same draft as a model freshly trained on `labels.example.csv`.
    - The README demo holds: TD `MOBIL@  - 4361    _F` and Meridian `POS Purchase Mobil 4361 Toronto Onca` both map to `Mobil`.
 
 ## Boundaries
@@ -165,7 +167,7 @@ class Map(BehaviourTest):
 - [ ] Every arrange and act step is a single `cmd("uv run txmap ...")` string. Pasting a sample of them into a shell from the repo root works unchanged.
 - [ ] `uv run python -m unittest` (whole suite) discovers and passes the behaviour tests, with only the planned tests showing as expected failures. `ruff check` and `ruff format --check` are clean. The behaviour suite runs in under 30 seconds.
 - [ ] After a run, `git status` is clean and nothing under `txmap/data/` was created or modified.
-- [ ] Mutation check: temporarily break each area (disable fuzzy matching, flip the TD amount sign, drop the `--bank` hint, break the review cutoff, make training order-dependent), confirm the matching tests fail, then revert each one. `git diff` on `txmap/` is empty at the end.
+- [ ] Mutation check: temporarily break each area (disable fuzzy matching, flip the TD amount sign, drop the `--bank` hint, break the review threshold, make training order-dependent), confirm the matching tests fail, then revert each one. `git diff` on `txmap/` is empty at the end.
 - [ ] `uv run python -m unittest discover -s tests/behaviour -t . -v` reads as a list of promises a non-author can follow.
 
 ## Out of Scope (Deferred)
