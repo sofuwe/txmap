@@ -100,9 +100,8 @@ X?", look here first. If X is missing, ask `po-fe`, who adds it as `proposed`.
   dates, reference codes, prefixes, city suffixes). "Clean" is the verb.
   Unregistered FIs use the generic cleaner.
 - **Code name:** `clean(bank, raw)`; `BANKS[bank]["clean"]`; `_generic`.
-- **Avoid:** "normalize" for this step (that is the `normalize` command; the
-  `clean()` docstring in `txmap/banks.py` still says "Normalize"); "sanitize";
-  "parse".
+- **Avoid:** "normalize" for this step (that is the `normalize` command);
+  "sanitize"; "parse".
 - **Financial context:** "descriptor cleansing" or "string normalization" in
   enrichment products.
 - **Example:** TD's cleaner turns `DOLLARAMA #1348   _F` into `DOLLARAMA`.
@@ -267,8 +266,7 @@ X?", look here first. If X is missing, ask `po-fe`, who adds it as `proposed`.
 - **Definition:** The optional model that asks Claude for a merchant name. It
   answers at 0.5, so its answers always go to review.
 - **Code name:** model type `llm`; `LLMModel` (`txmap/models/llm.py`).
-- **Avoid:** "LLM model" (redundant; used as a heading in SPEC-00 and
-  ARCHITECTURE), "LLM step", "LLM fallback", "AI".
+- **Avoid:** "LLM model" (redundant), "LLM step", "LLM fallback", "AI".
 - **Financial context:** none.
 - **Example:** `--model llm:claude-haiku-5-5` names `GOOGLE *YouTube   _V` as
   `YouTube`.
@@ -397,12 +395,11 @@ X?", look here first. If X is missing, ask `po-fe`, who adds it as `proposed`.
   reads it.
 - **Code name:** columns `Bank,TransactionID,Date,Amount` (`STANDARD_COLUMNS`);
   folder `txmap/data/normalized/`; `read_normalized`.
-- **Avoid:** "standard CSV" (used in README, ARCHITECTURE, SPEC-00 and
-  `normalize --help`; it doesn't match the command or folder, and could be read
-  as "any RFC 4180 CSV"); "standard rows"; "parsed CSV".
+- **Avoid:** "standard CSV" (it doesn't match the command or folder, and could
+  be read as "any RFC 4180 CSV"); "standard rows"; "parsed CSV".
 - **Financial context:** a "normalized transaction" format.
 - **Example:** `td,MOBIL@  - 4361    _F,2026-09-28,-45.10`.
-- **Status:** adopted (docs follow-up; depends on Open decision 5)
+- **Status:** adopted
 
 ## Parser
 
@@ -430,8 +427,8 @@ X?", look here first. If X is missing, ask `po-fe`, who adds it as `proposed`.
 - **Definition:** A model's answer for one descriptor, or the default when every
   model abstains: a merchant name, a confidence and a source.
 - **Code name:** `Prediction(merchant, confidence, source)`.
-- **Avoid:** "guess" in specs (it implies low confidence, but exact matches are
-  1.0; SPEC-00 and README say "guess"); "result".
+- **Avoid:** "guess" (it implies low confidence, but exact matches are 1.0);
+  "result".
 - **Financial context:** none.
 - **Example:** `("Mobil", 1.0, "exact")`.
 - **Status:** adopted
@@ -490,8 +487,8 @@ X?", look here first. If X is missing, ask `po-fe`, who adds it as `proposed`.
   knows what to check.
 - **Code name:** `--review`; `review.csv`; columns
   `Bank,TransactionID,MerchantName,Confidence`.
-- **Avoid:** "review CSV" (SPEC-00; fine but use one term), "review queue",
-  "low-confidence file".
+- **Avoid:** "review CSV" (use one term), "review queue", "low-confidence
+  file".
 - **Financial context:** a "manual review queue" in enrichment operations.
 - **Example:** `td,ZZQ HOLDINGS 0042,Zzq Holdings,0.00` (invented).
 - **Status:** adopted
@@ -617,8 +614,8 @@ X?", look here first. If X is missing, ask `po-fe`, who adds it as `proposed`.
 - **Definition:** A prediction with confidence strictly below the review
   threshold. It goes to the review file and is counted on stderr.
 - **Code name:** "below confidence <F>" in the `map` stderr summary.
-- **Avoid:** "low-confidence" (relative, names no threshold; used in
-  `map --help`); "uncertain guess" (SPEC-00).
+- **Avoid:** "low-confidence" (relative, names no threshold); "uncertain
+  guess".
 - **Financial context:** "needs review".
 - **Example:** any `llm` or `fallback` prediction at the default threshold.
 - **Status:** adopted
@@ -644,8 +641,18 @@ avoid, list it here with the adopted term and where it appears.
 | Adopted term | Still says | Where |
 |---|---|---|
 | Normalized CSV; merchant names file | "standard CSV", "labels" | Python docstrings and comments in `txmap/cli.py` (e.g. `read_labels`), and docstrings in `tests/behaviour/` (not public contract; behaviour-test wording is owned by `qa-engineer`) |
+| All adopted terms | older words | `.claude/agents/*.md` (agent instructions) |
 
-Owner: `tech-writer`, with `senior-swe` for help strings and docstrings.
+Owner: `tech-writer` for docs and `senior-swe` for docstrings and comments.
+`--help` text and CLI messages are public contract, so their wording is listed
+under [Open terminology decisions](#open-terminology-decisions) (item 7), not
+here.
+
+Shipped delta specs (for example SPEC-02) are historical records. They keep the
+terms of their time, with a note pointing here, and are not reworded.
+
+Once this glossary is accepted, all docs and code will be brought in line with
+it; until then, entries here are tracked but not urgent.
 
 ## Open terminology decisions
 
@@ -660,6 +667,7 @@ A contract change needs a delta spec before its code names change.
 | 4 | Kind, `KIND` in `--model KIND:ARG` | **Decided by the maintainer (2026-12-04):** model type. Whether to rename `"kind"` inside model files is for the delta spec | **Yes** for help text and error messages; model files only if the JSON key changes (old files must still load) | `--model` help and errors, `constants.py` names, behaviour tests, docs |
 | 5 | `normalize` / `normalized` → `standardize`/`standardized` or `parse`/`parsed` (backlog) | PO recommends **keeping `normalize`**; call the output "normalized CSV" everywhere instead of "standard CSV". **Not decided.** | Yes, if done: command name, `txmap/data/normalized/` folder, `--help`, the "run `txmap normalize`" error | If accepted: CLI, folder and `.gitignore`, behaviour tests, all docs, demo GIF |
 | 6 | (none) | PO recommends adopting the metric terms [review rate](#review-rate), [precision at the review threshold](#precision-at-the-review-threshold) and [wrong-but-confident rate](#wrong-but-confident-rate). **Not decided.** | None while they are only used in PRDs. Adding them to the `eval` report would be a contract change | A PRD that uses them; later, a delta spec for the `eval` report |
+| 7 | `--help` text and CLI messages: "standard CSV", "labels draft", "labels CSV", "low-confidence descriptors", "for labelling", "bank", "LLM entries" | Use the glossary's terms. **Decided by the maintainer (2026-12-04):** `--help` text is public contract, so this needs a delta spec | **Yes.** `txmap --help` and every subcommand's `--help`, stderr and error messages | Help strings and messages in `txmap/cli.py` (owner: `senior-swe`); new behaviour tests for every `--help` text (owner: `qa-engineer`); README's "Older wording in the CLI" note can then go |
 
 **Reasoning (PO)**
 
@@ -676,8 +684,8 @@ A contract change needs a delta spec before its code names change.
   mapping many institutions' formats into one schema. "Parse" is too narrow and
   already names an internal step (each FI's parser). "Standardize" is no
   clearer and costs a contract change. The real problem is that "normalize" is
-  also used for cleaning, and that docs call the output "standard CSV". Fix
-  both in the docs (see Follow-ups).
+  also used for cleaning, and that the CLI calls the output "standard CSV".
+  Fix the wording instead (item 7).
 - **6. Metric terms.** Principle 1 measures success in labelling effort saved.
   PRDs need these words to state goals. No code change is needed until `eval`
   reports them.

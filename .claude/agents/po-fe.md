@@ -47,7 +47,8 @@ Every agent and contributor uses the terms in this file in code, CLI flags, file
   - Use one term per concept and one concept per term.
   - When the industry term and the user-friendly term differ, pick the one the audience of that surface sees (CLI/API vs internals) and record the other as context.
 - **Renames:**
-  - When a term changes and the new term would change the public contract (flags, columns, file names), mark it `proposed` and write a delta spec. It becomes `adopted` only when that spec is accepted.
+  - Adopting a term is the maintainer's decision. Once they decide, mark the term `adopted` right away, even if code names still use the old word, and say so in the entry's status (e.g. "adopted (term); code names not renamed yet"). Until then, your recommendation stays `proposed`.
+  - Renaming code names that are part of the public contract (flags, columns, file names, command names, `--help` text, CLI messages) needs an accepted delta spec first. List each such rename under "Open terminology decisions" until it ships. The term stays `adopted` meanwhile. Don't demote it.
   - Don't rename silently. List what has to change (code, docs, tests) so `senior-swe`, `qa-engineer` and `tech-writer` can follow up.
 - **Answering questions:** when another agent or the maintainer asks "what do we call X?", answer from the glossary. If X is missing, propose an entry and add it as `proposed`.
 - **Ambiguity:** if two terms are in use for one concept, raise it, recommend one, and record the decision.

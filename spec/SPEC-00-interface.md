@@ -22,7 +22,10 @@ public contract that the mission's fourth principle relies on.
 
 **What counts as public interface:**
 
-1. The `txmap` command: subcommands, arguments, defaults, stdout and stderr, and exit codes.
+1. The `txmap` command: subcommands, arguments, defaults, stdout and stderr,
+   exit codes, and the full `--help` text of `txmap` and every subcommand
+   (descriptions, help sentences and metavars, not only flag names).
+   Behaviour tests don't cover `--help` yet; adding them is planned.
 2. The file formats it reads and writes: raw exports from financial
    institutions (FIs), the normalized CSV, merchant names files, the draft, the
    review file, the model file and the LLM cache.

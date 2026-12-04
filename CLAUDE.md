@@ -29,7 +29,7 @@ For more details, see [ARCHITECTURE.md](./ARCHITECTURE.md)
 
 ## Subagents
 
-Role-based subagents live in `.claude/agents/`. Typical flow: `po-fe` (PRD/spec) → `senior-swe` (implementation, pairs with the maintainer) + `qa-engineer` (black-box behaviour tests) → `tech-lead-reviewer` and, when data/LLM/I/O is touched, `security-privacy-reviewer` → `tech-writer` (docs drift). `ml-engineer` owns model/threshold/cleaner experiments; `release-engineer` owns CI, versioning and packaging.
+Role-based subagents live in `.claude/agents/`. Typical flow: `po-fe` (PRD/spec) → `senior-swe` (implementation and `--help` text, pairs with the maintainer) + `qa-engineer` (black-box behaviour tests) → `tech-writer` (docs drift, before review) → `tech-lead-reviewer` and, when data/LLM/I/O is touched, `security-privacy-reviewer`. `ml-engineer` owns model/threshold/cleaner experiments; `release-engineer` owns CI, versioning and packaging.
 
 `spec/GLOSSARY.md` is the team's dictionary of terms, maintained by `po-fe`. Use its terms in code, flags, columns, docs and tests, and ask `po-fe` to name new concepts.
 

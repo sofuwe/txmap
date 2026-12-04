@@ -1,10 +1,10 @@
-"""Turn raw exports from financial institutions (FIs) into merchant names.
+"""Turn raw bank exports into merchant labels.
 
 Pipeline:
-  normalize  raw export(s)                -> normalized CSV (Bank,TransactionID,Date,Amount)
-  map        normalized CSV               -> draft (Bank,TransactionID,MerchantName)
-  train      merchant names file          -> nearest-neighbour model file
-  eval       merchant names file + models -> accuracy of the chain of models
+  normalize  raw bank export(s)  -> standard CSV (Bank,TransactionID,Date,Amount)
+  map        standard CSV        -> labels draft (Bank,TransactionID,MerchantName)
+  train      labels              -> nearest-neighbour model file
+  eval       labels + models     -> accuracy of the chain of models
 """
 
 import argparse
@@ -20,7 +20,7 @@ from .models.chain import Chain
 from .models.nearest_neighbour import NearestNeighbour
 
 MODEL_HELP = (
-    "a model to run, as KIND:ARG, where KIND is the model type; repeat to chain them (first answer wins). "
+    "a model to run, as KIND:ARG; repeat to chain them (first answer wins). "
     f"{NEAREST_NEIGHBOUR}:PATH is a file from `txmap train`; "
     f"{LLM}:CLAUDE_MODEL asks Claude ({', '.join(LLM_MODELS)}) and sends descriptors to the Anthropic API. "
     "LLM entries go last"
@@ -142,34 +142,34 @@ def main(argv=None):
     # COMMAND: `normalize`
     #
     n = sub.add_parser(
-        "normalize", help="convert raw export(s) into one normalized CSV (Bank,TransactionID,Date,Amount)"
+        "normalize", help="convert raw bank export(s) into one standard CSV (Bank,TransactionID,Date,Amount)"
     )
-    n.add_argument("inputs", nargs="+", help="raw export CSV(s); the FI is detected from each file's shape")
+    n.add_argument("inputs", nargs="+", help="raw export CSV(s); bank is detected from each file's shape")
     n.add_argument("-o", "--output")
-    n.add_argument("--bank", help=f"force the FI for all inputs ({', '.join(sorted(BANKS))})")
+    n.add_argument("--bank", help=f"force the bank for all inputs ({', '.join(sorted(BANKS))})")
     n.set_defaults(fn=cmd_normalize)
 
     # COMMAND: `map`
     #
-    m = sub.add_parser("map", help="add MerchantName to a normalized CSV, producing a draft")
+    m = sub.add_parser("map", help="add MerchantName to a normalized CSV, producing a labels draft")
     m.add_argument("input", help="normalized CSV from `txmap normalize`")
     m.add_argument("-o", "--output")
     m.add_argument("--model", action="append", metavar="KIND:ARG", help=MODEL_HELP)
-    m.add_argument("--review", help="write uncertain predictions here for review")
+    m.add_argument("--review", help="write low-confidence descriptors here for labelling")
     m.add_argument("--min-confidence", type=float, default=0.7)
     m.set_defaults(fn=cmd_map, parser=m)
 
     # COMMAND: `train`
     #
-    t = sub.add_parser("train", help="train a model from a merchant names file (Bank,TransactionID,MerchantName)")
+    t = sub.add_parser("train", help="train a model from a labels CSV (Bank,TransactionID,MerchantName)")
     t.add_argument("labels")
     t.add_argument("-o", "--output", default="nearest_neighbour.json")
     t.set_defaults(fn=cmd_train)
 
     # COMMAND: `eval`
     #
-    e = sub.add_parser("eval", help="accuracy of a chain of models on a merchant names file (it never trains)")
-    e.add_argument("labels", help="merchant names file to score; use rows the models were not trained on")
+    e = sub.add_parser("eval", help="accuracy of a chain of models on a labels CSV (it never trains)")
+    e.add_argument("labels", help="labels CSV to score; use rows the models were not trained on")
     e.add_argument("--model", action="append", metavar="KIND:ARG", help=MODEL_HELP)
     e.add_argument("-v", "--verbose", action="store_true", help="list every miss")
     e.set_defaults(fn=cmd_eval, parser=e)
