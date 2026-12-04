@@ -1,6 +1,9 @@
 # Spec Delta: Model Chain — explicit `--model kind:argument` for `map` and `eval`
 
-Status: implemented
+Status: shipped
+
+Written before [GLOSSARY.md](./GLOSSARY.md); it keeps the terms of its time
+(bank, labels, kind, cascade). See the glossary for current terms.
 
 Delta against [SPEC-00-interface.md](./SPEC-00-interface.md) (V1). Also ships the
 planned `map --model`-required contract from
@@ -70,10 +73,9 @@ editing the cascade, and CLI users, who get one way to say which models run.
 See SPEC-00: [`txmap map`](./SPEC-00-interface.md#txmap-map),
 [`txmap train`](./SPEC-00-interface.md#txmap-train),
 [`txmap eval`](./SPEC-00-interface.md#txmap-eval),
-[Default labels](./SPEC-00-interface.md#default-labels),
-[`model.json`](./SPEC-00-interface.md#modeljson),
+[Model file](./SPEC-00-interface.md#model-file-nearest_neighbourjson),
 [Prediction contract](./SPEC-00-interface.md#prediction-contract),
-[LLM step](./SPEC-00-interface.md#llm-step---llm) and edge cases 3, 4 and 7.
+[LLM](./SPEC-00-interface.md#llm---model-llmclaude-model) and edge cases 3, 4 and 7.
 
 In short: `map` takes at most one `--model`, or trains from `--labels` on the
 fly. `eval` trains with k-fold cross-validation. The LLM is switched on with

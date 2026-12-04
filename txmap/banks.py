@@ -144,6 +144,6 @@ BANKS = {
 
 
 def clean(bank: str, raw: str) -> str:
-    """Normalize a raw descriptor into a stable key. Unknown banks use the generic cleaner."""
+    """Clean a raw descriptor into a stable key. FIs without a registered cleaner use the generic cleaner."""
     b = BANKS.get(bank.lower())
     return b["clean"](raw) if b else _generic(raw)
