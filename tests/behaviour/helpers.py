@@ -10,7 +10,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 DATA = REPO / "tests" / "behaviour" / "data"
 
-REVIEW_HEADER = ["Bank", "TransactionID", "MerchantName", "Confidence"]
+DRAFT_HEADER = ["Bank", "TransactionID", "MerchantName", "Confidence", "SourceModel", "Source"]
 
 
 def cmd(line, fails=False):
@@ -39,18 +39,20 @@ def rows(path):
 
 def merchants(path):
     """A labels draft as {(bank, description): merchant}."""
-    header, *body = rows(path)
-    assert header == ["Bank", "TransactionID", "MerchantName"], header
-    return {(bank, raw): merchant for bank, raw, merchant in body}
+    return {key: merchant for key, (merchant, *_) in draft(path).items()}
 
 
-def review(path):
-    """A review file as {(bank, description): (merchant, confidence)}. No file means nothing to review."""
-    if not (REPO / path).exists():
-        return {}
+def draft(path):
+    """A labels draft as {(bank, description): (merchant, confidence, source model, source)}."""
     header, *body = rows(path)
-    assert header == REVIEW_HEADER, header
-    return {(bank, raw): (merchant, float(conf)) for bank, raw, merchant, conf in body}
+    assert header == DRAFT_HEADER, header
+    return {(bank, raw): (merchant, float(conf), model, src) for bank, raw, merchant, conf, model, src in body}
+
+
+def predictions(path):
+    """A draft's rows without the SourceModel column, to compare drafts made with differently named models."""
+    i = DRAFT_HEADER.index("SourceModel")
+    return [row[:i] + row[i + 1 :] for row in rows(path)]
 
 
 def clear_generated():

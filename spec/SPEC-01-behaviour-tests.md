@@ -1,13 +1,13 @@
 # Spec: Behaviour Tests — V1
 
-Status: shipped (rev 3: `cmd` runs through `uv`; everything lives under `tests/behaviour/`). Partly superseded by [SPEC-02-model-chain.md](./SPEC-02-model-chain.md): the commands below use the current `--model nearest-neighbour:<file>` forms, but the "planned" `map` wording is history.
+Status: shipped (rev 3: `cmd` runs through `uv`; everything lives under `tests/behaviour/`). Partly superseded by [SPEC-02-model-chain.md](./SPEC-02-model-chain.md): the commands below use the current `--model nearest-neighbour:<file>` forms, but the "planned" `map` wording is history. Step 4 was rewritten by [SPEC-03-draft-confidence.md](./SPEC-03-draft-confidence.md) (no review file; confidence in the draft).
 
 ## Objective
 
 Add tests that describe what `txmap` does from a user's point of view, so they:
 
 1. **Guard against regressions.** If a change breaks something a user depends on (a file format, a merchant match, an error message that tells you what to do), a test fails.
-2. **Serve as documentation you can run.** Reading the tests in pipeline order explains `normalize` → `train` → `map` → review → `eval`. In every test, the **act** step is a command you can copy into a shell and run from the repo root exactly as written:
+2. **Serve as documentation you can run.** Reading the tests in pipeline order explains `normalize` → `train` → `map` → check the draft's confidence → `eval`. In every test, the **act** step is a command you can copy into a shell and run from the repo root exactly as written:
 
    ```python
    cmd("uv run txmap train tests/behaviour/data/out/labels.csv -o tests/behaviour/data/models/nearest_neighbour.json")
@@ -47,7 +47,7 @@ tests/behaviour/helpers.py                 → cmd(), BehaviourTest base class, 
 tests/behaviour/test_normalize.py          → 1. raw exports → normalized CSV
 tests/behaviour/test_train.py              → 2. merchant names → model file
 tests/behaviour/test_map.py                → 3. normalized CSV + model → draft
-tests/behaviour/test_review.py             → 4. uncertain predictions → review file
+tests/behaviour/test_confidence.py         → 4. confidence in the draft; one map → fix → eval → train round
 tests/behaviour/test_eval.py               → 5. merchant names → accuracy on a model's unseen descriptors
 tests/behaviour/test_samples.py            → 6. the repo's shipped *.example.* files work end to end
 
@@ -58,7 +58,7 @@ tests/behaviour/data/out/labels.csv        → committed: the merchant names the
 tests/behaviour/data/out/labels-eval.csv   → committed: merchant names with one row that can't be predicted when held out
 tests/behaviour/data/normalized/           → generated (git-ignored)
 tests/behaviour/data/models/               → generated (git-ignored)
-tests/behaviour/data/out/* (other files)   → generated drafts and reviews (git-ignored)
+tests/behaviour/data/out/* (other files)   → generated drafts (git-ignored)
 
 .gitignore            → entries for the three generated paths above
 tests/test_txmap.py   → unchanged (unit tests of internals, on purpose)
@@ -66,7 +66,7 @@ README.md             → one line under "Run the tests"
 CLAUDE.md             → one short paragraph: what tests/behaviour/ is; keep it import-free
 ```
 
-Raw fixtures are the single source of inputs. Map, review and train tests build their normalized input and model with `cmd(...)` in the arrange step, the same way a user would, so no hand-written normalized CSV can drift from what `normalize` actually produces.
+Raw fixtures are the single source of inputs. Map, confidence and train tests build their normalized input and model with `cmd(...)` in the arrange step, the same way a user would, so no hand-written normalized CSV can drift from what `normalize` actually produces.
 
 ## Code Style
 
@@ -104,14 +104,14 @@ class Map(BehaviourTest):
 (Each command stays on one line, even past 120 characters: E501 is not enabled and `ruff format` does not split strings, so it can be copied in one piece.)
 
 - `cmd(line, fails=False)` runs from the repo root with `ANTHROPIC_*` removed from the environment. It returns `(returncode, stdout, stderr)` and asserts success, or failure when `fails=True`.
-- Read helpers (`rows(path)`, `merchants(path)`, `review(path)`) only parse CSV. They contain no txmap logic.
+- Read helpers (`rows(path)`, `merchants(path)`, `draft(path)`, `predictions(path)`) only parse CSV. They contain no txmap logic.
 - `BehaviourTest.setUp` deletes the generated paths, so a stale output from an earlier run can't make a test pass. Outputs are left in place after the run so you can inspect them.
 
 ## Testing Strategy
 
 - **Level:** end-to-end through the CLI only. Unit-level detail, like the raw-descriptor → key tables, stays in `tests/test_txmap.py`.
 - **Isolation:** each test starts from cleared generated paths and passes every input path explicitly, so results don't depend on this machine's `txmap/data/out/labels.csv` (your merchant names file). No network.
-- **Assert on contracts, not incidentals.** Assert exact columns and values. Assert that confidence is below the review threshold, not its exact number. Assert that error messages mention the remedy (`--bank`, `normalize`, `train`), not their exact wording. `uv` can print its own warnings to stderr, so never assert that stderr is empty.
+- **Assert on contracts, not incidentals.** Assert exact columns and values. Assert that confidence is below the `--min-confidence` threshold, not its exact number. Assert that error messages mention the remedy (`--bank`, `normalize`, `train`), not their exact wording. `uv` can print its own warnings to stderr, so never assert that stderr is empty.
 - **Planned behaviour not built yet** is marked `@unittest.expectedFailure`, with a comment pointing to the planned change. The suite stays green. When the feature lands, those tests report "unexpected success", which is the signal to remove the decorator.
 - **Runtime:** under 30 seconds for the behaviour suite on a laptop. `uv run` adds startup time to each process, and there are about 3 processes per test.
 
@@ -135,17 +135,20 @@ class Map(BehaviourTest):
    - Near-miss or truncated descriptors still match.
    - An unknown descriptor gets a readable, non-empty name derived from the descriptor.
    - The draft has one row per input row, in the same order, with descriptors exactly as given (duplicates kept).
-   - The draft is a valid merchant names file: training on it and mapping again reproduces the same names, with nothing in review.
+   - The draft is a valid merchant names file: training on it and mapping again reproduces the same names, all at or above the default `--min-confidence` (SPEC-03: trained directly on the draft, extra columns included).
    - With no `-o`, output goes to stdout.
    - A raw export passed to `map` → non-zero exit, and the message points to `normalize`.
    - `map` never writes the private `txmap/data/out/labels.csv`.
    - **Planned (expected failure), shipped in SPEC-02:** `map` without `--model` → non-zero exit, and the message points to `train`.
    - **Planned (expected failure), shipped in SPEC-02:** `map --labels ...` is no longer accepted (no training on the fly).
-4. **Review** (`test_review.py`)
-   - Only uncertain predictions are listed, with columns `Bank,TransactionID,MerchantName,Confidence`.
-   - Each descriptor is listed once.
-   - Uncertain predictions are flagged on stderr even without `--review`.
-   - `--min-confidence` moves the cutoff: `1` sends everything except exact matches to review, and `0` sends nothing.
+4. **Confidence in the draft** (`test_confidence.py`, SPEC-03; replaces `test_review.py`)
+   - The draft has exactly the columns `Bank,TransactionID,MerchantName,Confidence,SourceModel,Source`, and `Confidence` has 2 decimals.
+   - A known descriptor is at or above `0.7`, and an unknown one is below it.
+   - `SourceModel` is the `--model` value as typed. In a two-model chain, a row only the second model knows names the second entry. A row no model knows says `fallback` in `SourceModel` and `Source`.
+   - `--review` is rejected (exit 2) and writes no draft.
+   - Stderr counts each uncertain descriptor once.
+   - `--min-confidence` moves the stderr count (`1` counts more, `0` counts nothing) but never changes the draft.
+   - One round (`labels-fixed-draft.csv` is this setup's draft with two descriptors fixed and stale extra columns): `eval` with the model that made the draft counts the fixed rows as misses, and training on the fixed draft then maps them to the fixed names.
 5. **Eval** (`test_eval.py`)
    - Reports an accuracy figure over every row (`n/N`, where N is the number of rows in the merchant names file).
    - `-v` lists each miss with the expected and actual names. Without `-v`, misses aren't listed.

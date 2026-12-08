@@ -9,9 +9,15 @@ from . import Context, ModelSpec, Prediction
 WORKERS = 8  # concurrent rows when the chain calls the LLM
 
 
+FALLBACK = "fallback"
+
+
 class Chain:
-    def __init__(self, models):
+    def __init__(self, models, entries=None):
+        """`entries` are the --model values as typed, one per model, reported as each answer's
+        `source_model`. They default to each model's kind."""
         self.models = list(models)
+        self.entries = list(entries) if entries is not None else [m.kind for m in self.models]
 
     @classmethod
     def from_specs(cls, specs: list[ModelSpec], cache=None):
@@ -27,7 +33,7 @@ class Chain:
 
                 cache = cache or LLMCache()
                 models.append(LLMModel(spec.argument, cache))
-        return cls(models)
+        return cls(models, [spec.value for spec in specs])
 
     @property
     def llms(self):
@@ -37,13 +43,13 @@ class Chain:
         bank = bank.lower()
         key = clean(bank, raw)
         ctx = Context(bank, raw, key)
-        for model in self.models:
+        for model, entry in zip(self.models, self.entries):
             if ctx.neighbour_source is None and hasattr(model, "ranked"):
                 ctx.neighbour_source = model
             answer = model.predict(ctx)
             if answer is not None:
-                return answer
-        return Prediction(key.title() or raw.strip(), 0.0, "fallback")
+                return answer._replace(source_model=entry)
+        return Prediction(key.title() or raw.strip(), 0.0, FALLBACK, FALLBACK)
 
     def predict_all(self, pairs):
         """Predict [(bank, raw)] in order. LLM calls are slow, so rows run in parallel when there are any.

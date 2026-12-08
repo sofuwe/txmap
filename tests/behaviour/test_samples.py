@@ -3,7 +3,7 @@
 These read the committed samples and write only to tests/behaviour/data/.
 """
 
-from .helpers import BehaviourTest, cmd, merchants, rows
+from .helpers import BehaviourTest, cmd, merchants, predictions, rows
 
 
 class Samples(BehaviourTest):
@@ -28,7 +28,8 @@ class Samples(BehaviourTest):
         )
 
         self.assertEqual(
-            rows("tests/behaviour/data/out/draft-shipped.csv"), rows("tests/behaviour/data/out/draft-fresh.csv")
+            predictions("tests/behaviour/data/out/draft-shipped.csv"),
+            predictions("tests/behaviour/data/out/draft-fresh.csv"),
         )
 
     def test_readme_demo_mobil_from_both_banks(self):

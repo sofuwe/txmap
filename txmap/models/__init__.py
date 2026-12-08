@@ -83,6 +83,7 @@ class Prediction(NamedTuple):
     merchant: str
     confidence: float
     source: str  # exact | exact-other-bank | similar | llm | fallback
+    source_model: str = ""  # the answering --model value as typed, or "fallback"; set by the chain
 
 
 class Context:

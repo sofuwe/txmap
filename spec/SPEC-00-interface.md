@@ -1,8 +1,10 @@
-# Spec: txmap Public Interface — V2
+# Spec: txmap Public Interface — V3
 
 Status: shipped. V1 described the code at `cccb5d5`. V2 folds in
 [SPEC-02-model-chain.md](./SPEC-02-model-chain.md) (`--model KIND:ARG` chains for
-`map` and `eval`; neither trains).
+`map` and `eval`; neither trains). V3 folds in
+[SPEC-03-draft-confidence.md](./SPEC-03-draft-confidence.md) (`--review` removed;
+every draft row has `Confidence`, `SourceModel` and `Source`).
 
 ## Objective
 
@@ -28,7 +30,7 @@ public contract that the mission's fourth principle relies on.
    Behaviour tests don't cover `--help` yet; adding them is planned.
 2. The file formats it reads and writes: raw exports from financial
    institutions (FIs), the normalized CSV, merchant names files, the draft, the
-   review file, the model file and the LLM cache.
+   model file and the LLM cache.
 3. Default file locations and environment variables.
 4. The `--model KIND:ARG` values: the model type names and the supported Claude models.
 5. What an `llm:` entry sends to the Anthropic API.
@@ -70,7 +72,7 @@ txmap/constants.py  → model type names and supported Claude models (internal)
 txmap/models/       → the chain, the nearest-neighbour model and the Claude model (internal)
 txmap/data/raw/         → raw exports            (git-ignored except *.example.csv)
 txmap/data/normalized/  → normalized CSVs        (git-ignored except all.example.csv)
-txmap/data/out/         → merchant names files, drafts, review files (git-ignored except labels.example.csv, eval.example.csv)
+txmap/data/out/         → merchant names files and drafts (git-ignored except labels.example.csv, eval.example.csv)
 txmap/data/models/      → model files, llm-cache.json (git-ignored except nearest_neighbour.example.json)
 tests/test_txmap.py     → unit tests of internals
 tests/behaviour/        → black-box tests of this contract (see spec/SPEC-01-behaviour-tests.md)
@@ -157,7 +159,7 @@ entries. A model file whose `"kind"` isn't the model type given exits 1 with
 Gives every row of a normalized CSV a `MerchantName`, producing a draft. It never trains.
 
 ```
-txmap map INPUT --model KIND:ARG [--model KIND:ARG ...] [-o OUTPUT] [--review REVIEW] [--min-confidence F]
+txmap map INPUT --model KIND:ARG [--model KIND:ARG ...] [-o OUTPUT] [--min-confidence F]
 ```
 
 | Argument | Default | Meaning |
@@ -165,24 +167,24 @@ txmap map INPUT --model KIND:ARG [--model KIND:ARG ...] [-o OUTPUT] [--review RE
 | `INPUT` | — | Normalized CSV. Must have `Bank` and `TransactionID` columns. Other columns are ignored. |
 | `--model` | — (required) | The models to run, in order. See [Model values](#model-values---model-kindarg). |
 | `-o, --output` | stdout | Draft path. |
-| `--review` | none | Path for the review file. |
-| `--min-confidence` | `0.7` | Predictions with confidence **strictly below** this count as uncertain. |
+| `--min-confidence` | `0.7` | Predictions with confidence **strictly below** this count as uncertain. It only affects the stderr summary, never the draft. |
 
 **Behaviour**
 
-- The draft has the columns `Bank,TransactionID,MerchantName` and exactly one
-  row per input row, in input order. `Bank` and `TransactionID` are copied
-  through unchanged, whitespace and duplicates included. A draft is a valid merchant names file.
+- The draft has the columns `Bank,TransactionID,MerchantName,Confidence,SourceModel,Source`
+  and exactly one row per input row, in input order, whatever its confidence.
+  `Bank` and `TransactionID` are copied through unchanged, whitespace and
+  duplicates included. A draft is a valid merchant names file: `train` and
+  `eval` ignore the last three columns.
 - Every row gets a non-empty name. See [Prediction contract](#prediction-contract).
-- **Uncertain predictions** are those with confidence < `--min-confidence`. They are
-  grouped by `(Bank, TransactionID with surrounding whitespace removed)`. If any
-  exist, stderr gets:
-  `<n> distinct descriptors below confidence <F>; check them before adding to your labels.`
-  This happens whether or not `--review` is given.
-- With `--review`, the review file gets the columns
-  `Bank,TransactionID,MerchantName,Confidence`. It has one row per distinct
-  uncertain descriptor, sorted by `(Bank, TransactionID)`. `TransactionID` has
-  surrounding whitespace removed, and `Confidence` has 2 decimals.
+- `Confidence` is the prediction's confidence with 2 decimals. `SourceModel` is
+  the `--model` value of the entry that answered, exactly as typed, or
+  `fallback`. `Source` is the prediction's source.
+- **Uncertain predictions** are those with confidence < `--min-confidence`
+  (unrounded). They are grouped by `(Bank, TransactionID with surrounding
+  whitespace removed)`. If any exist, stderr gets:
+  `<n> distinct descriptors below confidence <F>; sort the draft by Confidence to check them.`
+- `--review` was removed in V3 and is an unknown-argument usage error (exit 2).
 - An input without `Bank` or `TransactionID` (for example a raw export) exits 1 with
   `error: <path> is missing [...]; run `txmap normalize` on raw exports first`.
   This is checked after the model files are loaded.
@@ -276,7 +278,7 @@ td,MOBIL@  - 4361    _F,2026-09-28,-45.10
   merged by majority vote.
   A tie goes to the merchant that appears first in the file.
 
-#### Draft and review file
+#### Draft
 
 Described under [`txmap map`](#txmap-map).
 
@@ -318,8 +320,8 @@ For each `(FI, descriptor)`, the chain asks its models in the order given.
 Each one **answers** with a merchant name, a confidence in `[0, 1]` and a
 source, or **abstains**. The first answer wins, and later models aren't asked.
 If every model abstains, the chain's fallback answers. The answer and abstain
-rules and the confidence *bands* are part of the contract, because the review
-flow depends on them. The exact scores and the cleaning rules are tuning:
+rules and the confidence *bands* are part of the contract, because users sort
+and check the draft by them. The exact scores and the cleaning rules are tuning:
 
 | Model | Source | When | Confidence |
 |---|---|---|---|
@@ -327,7 +329,7 @@ flow depends on them. The exact scores and the cleaning rules are tuning:
 | | `exact-other-bank` | The cleaned key matches a known merchant name from another FI. | `0.95` |
 | | `similar` | The best similarity score is at least `0.7`. | That score, capped at `0.99` |
 | | — | Otherwise it abstains. | |
-| `llm` | `llm` | Claude returns a non-empty name. A refusal, truncation or empty answer abstains. | `0.5`, always below the default review threshold |
+| `llm` | `llm` | Claude returns a non-empty name. A refusal, truncation or empty answer abstains. | `0.5`, always below the default `--min-confidence` |
 | (chain) | `fallback` | Every model abstained. | `0.0`; the name is the cleaned key in title case, or the stripped raw descriptor if the key is empty |
 
 Promises that follow from this:
@@ -335,10 +337,12 @@ Promises that follow from this:
 - Noise such as store numbers, dates, amounts, reference codes, processor
   prefixes and Meridian city suffixes doesn't change the match.
 - The same merchant is recognised across FIs.
-- At the default review threshold, an exact match is never sent to review, and
+- At the default `--min-confidence`, an exact match is never uncertain, and
   a prediction from the LLM or the fallback always is.
-- `--min-confidence 0` sends nothing to review. `--min-confidence 1` sends
+- `--min-confidence 0` counts nothing as uncertain. `--min-confidence 1` counts
   everything except `exact` matches.
+- `SourceModel` tells which entry answered. When two entries could answer, it is
+  always the first.
 - `--model nearest-neighbour:F --model llm:M` gives the same answers as V1's
   `--model F --llm --llm-model M`.
 
@@ -380,8 +384,7 @@ rough. Changing any of them needs a delta spec.
 
 1. `normalize` writes output as it goes. If file 2 of 3 can't be detected, the
    `-o` file is left holding only the rows from file 1.
-2. If no prediction is uncertain, `map --review PATH` does not create or empty
-   `PATH`, so a review file from an earlier run is left in place.
+2. *(Removed in V3: there is no review file.)*
 3. *(Removed in V2: `map` no longer takes `--labels`.)*
 4. Unhandled tracebacks (exit 1) occur for: a missing input, model or merchant
    names file; a model file that isn't valid JSON or has no `entries`; a
@@ -445,7 +448,7 @@ length 120.
 - [x] Nothing here contradicts a passing behaviour test, and there are no
       expected-failure tests left.
 - [x] No code changed by this spec itself. V1 changed only `spec/`, `CLAUDE.md`
-      and `tasks/`. V2's code changes belong to SPEC-02.
+      and `tasks/`. V2's code changes belong to SPEC-02, and V3's to SPEC-03.
 
 ## Out of Scope (Deferred)
 
@@ -478,6 +481,10 @@ length 120.
    `txmap` and every subcommand is public interface (descriptions, help
    sentences and metavars), so changing its wording needs a delta spec.
    Behaviour tests for it are planned.
+7. **Confidence in the draft (V3, from SPEC-03).** `--review` is gone. Every
+   draft row carries `Confidence`, `SourceModel` (the answering `--model` value
+   as typed, or `fallback`) and `Source`, and `--min-confidence` only sets the
+   stderr warning.
 
 ## Open Questions
 

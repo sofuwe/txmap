@@ -2,7 +2,7 @@
 
 Pipeline:
   normalize  raw bank export(s)  -> standard CSV (Bank,TransactionID,Date,Amount)
-  map        standard CSV        -> labels draft (Bank,TransactionID,MerchantName)
+  map        standard CSV        -> labels draft (Bank,TransactionID,MerchantName,Confidence,SourceModel,Source)
   train      labels              -> nearest-neighbour model file
   eval       labels + models     -> accuracy of the chain of models
 """
@@ -25,7 +25,7 @@ MODEL_HELP = (
     f"{LLM}:CLAUDE_MODEL asks Claude ({', '.join(LLM_MODELS)}) and sends descriptors to the Anthropic API. "
     "LLM entries go last"
 )
-MAP_COLUMNS = ["Bank", "TransactionID", "MerchantName"]
+MAP_COLUMNS = ["Bank", "TransactionID", "MerchantName", "Confidence", "SourceModel", "Source"]
 
 
 def read_labels(path):
@@ -80,27 +80,21 @@ def cmd_map(args):
     chain = load_chain(args)
     rows = list(read_normalized(args.input))
     preds = chain.predict_all([(r["Bank"], r["TransactionID"]) for r in rows])
-    review = {}
+    uncertain = set()
     with _open_out(args.output) as out:
-        w = csv.DictWriter(out, fieldnames=MAP_COLUMNS)
-        w.writeheader()
-        for row, (merchant, conf, src) in zip(rows, preds):
+        w = csv.writer(out)
+        w.writerow(MAP_COLUMNS)
+        for row, (merchant, conf, src, src_model) in zip(rows, preds):
             bank, raw = row["Bank"], row["TransactionID"]
-            w.writerow({"Bank": bank, "TransactionID": raw, "MerchantName": merchant})
+            w.writerow([bank, raw, merchant, f"{conf:.2f}", src_model, src])
             if conf < args.min_confidence:
-                review[(bank, raw.strip())] = (merchant, conf, src)
-    if review:
+                uncertain.add((bank, raw.strip()))
+    if uncertain:
         print(
-            f"{len(review)} distinct descriptors below confidence {args.min_confidence}; "
-            f"check them before adding to your labels.",
+            f"{len(uncertain)} distinct descriptors below confidence {args.min_confidence}; "
+            f"sort the draft by Confidence to check them.",
             file=sys.stderr,
         )
-        if args.review:
-            with open(args.review, "w", newline="") as f:
-                rw = csv.writer(f)
-                rw.writerow(["Bank", "TransactionID", "MerchantName", "Confidence"])
-                for (bank, raw), (m, c, _) in sorted(review.items()):
-                    rw.writerow([bank, raw, m, f"{c:.2f}"])
 
 
 def cmd_train(args):
@@ -118,7 +112,7 @@ def cmd_eval(args):
     correct = 0
     misses = []
     by_src, ok_by_src = Counter(), Counter()
-    for (bank, raw, truth), (pred, _, src) in zip(rows, preds):
+    for (bank, raw, truth), (pred, _, src, _) in zip(rows, preds):
         by_src[src] += 1
         if pred.casefold() == truth.casefold():
             correct += 1
@@ -151,12 +145,18 @@ def main(argv=None):
 
     # COMMAND: `map`
     #
-    m = sub.add_parser("map", help="add MerchantName to a normalized CSV, producing a labels draft")
+    m = sub.add_parser(
+        "map", help="add MerchantName, Confidence, SourceModel and Source to a normalized CSV, producing a labels draft"
+    )
     m.add_argument("input", help="normalized CSV from `txmap normalize`")
     m.add_argument("-o", "--output")
     m.add_argument("--model", action="append", metavar="KIND:ARG", help=MODEL_HELP)
-    m.add_argument("--review", help="write low-confidence descriptors here for labelling")
-    m.add_argument("--min-confidence", type=float, default=0.7)
+    m.add_argument(
+        "--min-confidence",
+        type=float,
+        default=0.7,
+        help="warn on stderr about descriptors whose Confidence is below this (default: 0.7)",
+    )
     m.set_defaults(fn=cmd_map, parser=m)
 
     # COMMAND: `train`

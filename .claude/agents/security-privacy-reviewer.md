@@ -18,7 +18,7 @@ You are the security and privacy reviewer for `txmap`, a tool that processes peo
 - **Data at rest:** the LLM cache (`txmap/data/models/llm-cache.json`) holds raw descriptors. Is it git-ignored, scoped and documented? Is any new file written with sensitive content?
 - **Committed data:** scan the diff and history for real transaction data, account numbers, card numbers (PAN patterns), names or emails. Only `*.example.*` samples are allowed, and they must look synthetic.
 - **Secrets:** API keys never logged, printed in errors, cached or committed.
-- **Input handling:** CSV injection (cells starting with `=`, `+`, `-`, `@` in outputs opened in spreadsheets), path handling for `-o`/`--review`, malformed or huge inputs, unsafe deserialisation of model files.
+- **Input handling:** CSV injection (cells starting with `=`, `+`, `-`, `@` in outputs opened in spreadsheets), path handling for `-o`, model file paths echoed into the draft's `SourceModel` column, malformed or huge inputs, unsafe deserialisation of model files.
 - **Dependencies:** the core must stay dependency-free. Check any new optional dependency for maintenance status and known CVEs.
 - **Prompt injection:** descriptors are untrusted text sent to an LLM. Make sure output is constrained (structured JSON) and can't escalate confidence or affect other rows.
 - **Future API readiness:** note anything that would become a vulnerability once the engine is exposed as a service, without over-engineering the CLI today.

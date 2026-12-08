@@ -36,11 +36,8 @@ STEPS = [
         ["uv run txmap train labels.example.csv -o nearest_neighbour.json"],
     ),
     (
-        "# 3. map: standard CSV -> labels draft, using that model",
-        [
-            "uv run txmap map all.csv --model nearest-neighbour:nearest_neighbour.json \\",
-            "    -o draft.csv --review review.csv",
-        ],
+        "# 3. map: standard CSV -> labels draft with Confidence, SourceModel and Source on every row",
+        ["uv run txmap map all.csv --model nearest-neighbour:nearest_neighbour.json -o draft.csv"],
     ),
     (None, ["column -s, -t draft.csv"]),
     (
@@ -52,7 +49,7 @@ STEPS = [
     ),
 ]
 
-COLS, ROWS = 96, 26
+COLS, ROWS = 148, 26
 FONT = ImageFont.truetype("/System/Library/Fonts/Menlo.ttc", 15)
 CW = round(FONT.getlength("M"))
 CH = 20
@@ -146,7 +143,6 @@ tempfiles = (
     "meridiancu.example.csv",
     "all.csv",
     "draft.csv",
-    "review.csv",
     "labels.example.csv",
     "eval.example.csv",
     "nearest_neighbour.json",

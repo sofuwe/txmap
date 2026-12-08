@@ -10,6 +10,9 @@ from txmap.models.chain import Chain
 from txmap.models.nearest_neighbour import NearestNeighbour
 
 EXAMPLE_LABELS = os.path.join(os.path.dirname(__file__), "..", "txmap", "data", "out", "labels.example.csv")
+EXAMPLE_MODEL = os.path.join(
+    os.path.dirname(__file__), "..", "txmap", "data", "models", "nearest_neighbour.example.json"
+)
 
 TD_RAW = '"2026-07-10","MADINA SPICE      _F","5.88",,"16670.38"\n"2026-07-11","MOBILE DEPOSIT",,"100.00","16770.38"\n'
 
@@ -61,8 +64,8 @@ class ModelTest(unittest.TestCase):
         merchant_actual, *_ = chain.predict("td", "DOLLARAMA #9999   _F")
         self.assertEqual(merchant_actual, "Dollarama")
 
-        merchant_actual, conf_actual, src_actual = chain.predict("td", "ZZZ UNKNOWN   _F")
-        self.assertEqual((merchant_actual, conf_actual, src_actual), ("Zzz Unknown", 0.0, "fallback"))
+        actual = chain.predict("td", "ZZZ UNKNOWN   _F")
+        self.assertEqual(actual, ("Zzz Unknown", 0.0, "fallback", "fallback"))
 
     def test_nearest_neighbour_abstains_below_threshold(self):
         from txmap.models import Context
@@ -100,9 +103,25 @@ class ModelTest(unittest.TestCase):
         second = NearestNeighbour.train(
             [("td", "DOLLARAMA #1348   _F", "Dollarama"), ("td", "MOBIL@  - 4361    _F", "Mobil")]
         )
-        chain = Chain([first, second])
-        self.assertEqual(chain.predict("td", "DOLLARAMA #1   _F"), ("Dollarama Inc", 1.0, "exact"))
-        self.assertEqual(chain.predict("td", "MOBIL@  - 1    _F"), ("Mobil", 1.0, "exact"))
+        chain = Chain([first, second], ["nearest-neighbour:first.json", "nearest-neighbour:second.json"])
+        self.assertEqual(
+            chain.predict("td", "DOLLARAMA #1   _F"), ("Dollarama Inc", 1.0, "exact", "nearest-neighbour:first.json")
+        )
+        self.assertEqual(
+            chain.predict("td", "MOBIL@  - 1    _F"), ("Mobil", 1.0, "exact", "nearest-neighbour:second.json")
+        )
+
+    def test_two_models_that_both_know_a_descriptor_report_the_first(self):
+        nn = NearestNeighbour.train([("td", "DOLLARAMA #1348   _F", "Dollarama")])
+        chain = Chain([nn, nn], ["nearest-neighbour:a.json", "nearest-neighbour:b.json"])
+        self.assertEqual(chain.predict("td", "DOLLARAMA #1   _F").source_model, "nearest-neighbour:a.json")
+
+    def test_from_specs_reports_entries_exactly_as_typed(self):
+        from txmap.models import parse_chain
+
+        typed = f"nearest-neighbour:{EXAMPLE_MODEL}"
+        chain = Chain.from_specs(parse_chain([typed]))
+        self.assertEqual(chain.predict("td", "MOBIL@  - 1    _F").source_model, typed)
 
 
 MODELS = "claude-fable-5-2, claude-haiku-5-5, claude-opus-5-5, claude-sonnet-5-5"
@@ -261,9 +280,16 @@ class MapTest(unittest.TestCase):
         self.assertEqual(
             rows,
             [
-                ["Bank", "TransactionID", "MerchantName"],
-                ["td", "METRO  728        _F", "Metro"],
-                ["meridiancu", "POS Purchase Mobil 4361 Toronto Onca", "Mobil"],
+                ["Bank", "TransactionID", "MerchantName", "Confidence", "SourceModel", "Source"],
+                ["td", "METRO  728        _F", "Metro", "1.00", f"nearest-neighbour:{model}", "exact"],
+                [
+                    "meridiancu",
+                    "POS Purchase Mobil 4361 Toronto Onca",
+                    "Mobil",
+                    "1.00",
+                    f"nearest-neighbour:{model}",
+                    "exact",
+                ],
             ],
         )
 
@@ -313,7 +339,7 @@ class LLMFallback(unittest.TestCase):
 
     def test_unmatched_descriptor_goes_to_llm_with_examples(self):
         got = self.chain.predict("meridiancu", "POS Purchase Fresh Palace Supermark")
-        self.assertEqual(got, ("Fresh Palace Supermarket", 0.5, "llm"))
+        self.assertEqual(got, ("Fresh Palace Supermarket", 0.5, "llm", "llm"))
         self.assertIn("BULK BARN -> Bulk Barn", self.client.prompts[0])
 
     def test_matched_descriptor_skips_llm(self):
@@ -324,7 +350,7 @@ class LLMFallback(unittest.TestCase):
     def test_refusal_abstains_to_fallback(self):
         self.client.stop_reason = "refusal"
         got = self.chain.predict("meridiancu", "POS Purchase Fresh Palace Supermark")
-        self.assertEqual(got, ("Fresh Palace Supermark", 0.0, "fallback"))
+        self.assertEqual(got, ("Fresh Palace Supermark", 0.0, "fallback", "fallback"))
 
     def test_llm_only_chain_sends_no_examples(self):
         Chain([self.llm]).predict("meridiancu", "POS Purchase Fresh Palace Supermark")

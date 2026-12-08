@@ -110,10 +110,10 @@ X?", look here first. If X is missing, ask `po-fe`, who adds it as `proposed`.
 ## Confidence
 
 - **Definition:** A number from 0 to 1 attached to every prediction, saying how
-  much to trust it. It decides whether a row goes to the review file. It is
+  much to trust it. It decides whether a row is uncertain. It is
   part of the contract (Principle 2).
 - **Code name:** `Prediction.confidence`; `Confidence` column (2 decimals) in the
-  review file.
+  draft.
 - **Avoid:** "probability" and "likelihood" (the values are rule-based bands,
   not calibrated probabilities); "accuracy" (that is an `eval` result); "score"
   alone (see [similarity score](#similar-match)).
@@ -188,7 +188,7 @@ X?", look here first. If X is missing, ask `po-fe`, who adds it as `proposed`.
 ## Distinct descriptor
 
 - **Definition:** A unique `(FIID, descriptor)` pair, after removing surrounding
-  whitespace. The review file and the `eval` report count these.
+  whitespace. The `map` stderr summary and the `eval` report count these.
 - **Code name:** "distinct descriptors" in stderr and the `eval` report.
 - **Avoid:** "unique transaction" (many transactions share one descriptor).
 - **Financial context:** none.
@@ -199,14 +199,14 @@ X?", look here first. If X is missing, ask `po-fe`, who adds it as `proposed`.
 ## Draft
 
 - **Definition:** The output of `map`: every input row with a predicted merchant
-  name. It is in the merchant names file format, so a human can check it and
-  copy rows into their merchant names file.
-- **Code name:** `map -o`; `draft.csv`; columns `Bank,TransactionID,MerchantName`
-  (`MAP_COLUMNS`).
+  name, its confidence, its source model and its source. It is a valid merchant
+  names file (the extra columns are ignored), so a human can fix it and train on it.
+- **Code name:** `map -o`; `draft.csv`; columns
+  `Bank,TransactionID,MerchantName,Confidence,SourceModel,Source` (`MAP_COLUMNS`).
 - **Avoid:** "output", "results", "predictions file" (too generic); "labels
   draft" (see [Merchant name](#merchant-name)).
 - **Financial context:** none.
-- **Example:** `td,MOBIL@  - 4361    _F,Mobil`.
+- **Example:** `td,MOBIL@  - 4361    _F,Mobil,1.00,nearest-neighbour:nearest_neighbour.json,exact`.
 - **Status:** adopted
 
 ## Eval
@@ -482,21 +482,21 @@ X?", look here first. If X is missing, ask `po-fe`, who adds it as `proposed`.
 
 ## Review file
 
-- **Definition:** The CSV `map --review` writes. It lists each uncertain distinct
-  descriptor once, with its predicted merchant name and confidence, so a human
-  knows what to check.
+- **Definition:** The CSV `map --review` used to write (removed in SPEC-03). It
+  listed each uncertain distinct descriptor once, with its predicted merchant
+  name and confidence. Every draft row now carries its confidence instead.
 - **Code name:** `--review`; `review.csv`; columns
   `Bank,TransactionID,MerchantName,Confidence`.
 - **Avoid:** "review CSV" (use one term), "review queue", "low-confidence
   file".
 - **Financial context:** a "manual review queue" in enrichment operations.
 - **Example:** `td,ZZQ HOLDINGS 0042,Zzq Holdings,0.00` (invented).
-- **Status:** adopted
+- **Status:** deprecated → [Draft](#draft) (sort it by `Confidence`)
 
 ## Review rate
 
-- **Definition:** The share of distinct descriptors in a `map` run that land in
-  the review file. Lower means less labelling effort (Principle 1).
+- **Definition:** The share of distinct descriptors in a `map` run that are
+  uncertain. Lower means less labelling effort (Principle 1).
 - **Code name:** none yet (suggested `review_rate`).
 - **Avoid:** "error rate" (review rows are often right).
 - **Financial context:** "manual review rate" or "straight-through rate" (its
@@ -506,15 +506,15 @@ X?", look here first. If X is missing, ask `po-fe`, who adds it as `proposed`.
 
 ## Review threshold
 
-- **Definition:** The confidence below which a prediction is uncertain and goes
-  to review. Default 0.7; a prediction exactly at the threshold is not sent to
-  review.
+- **Definition:** The confidence below which a prediction is uncertain and
+  should be checked. Default 0.7; a prediction exactly at the threshold is not
+  uncertain.
 - **Code name:** `--min-confidence` (default `0.7`).
 - **Avoid:** "threshold" alone (collides with the
   [similarity threshold](#similarity-threshold), also 0.7); "cutoff".
 - **Financial context:** an "operating threshold" or "auto-accept threshold".
-- **Example:** `--min-confidence 1` sends everything except `exact` matches to
-  review.
+- **Example:** `--min-confidence 1` counts everything except `exact` matches as
+  uncertain.
 - **Status:** adopted
 
 ## Sample file
@@ -562,6 +562,18 @@ X?", look here first. If X is missing, ask `po-fe`, who adds it as `proposed`.
 - **Financial context:** none.
 - **Example:** `by source: exact 8/8, similar 3/3, fallback 0/3`.
 - **Status:** adopted
+
+## Source model
+
+- **Definition:** The model in the chain that answered a prediction, written as
+  its `--model` value exactly as typed, or `fallback` when every model
+  abstained. Not the same as [source](#source), which says *how* that model
+  matched.
+- **Code name:** `SourceModel` column in the draft; `Prediction.source_model`.
+- **Avoid:** "model" alone (ambiguous with the model type), "provider".
+- **Financial context:** none.
+- **Example:** `nearest-neighbour:txmap/data/models/nearest_neighbour.example.json`.
+- **Status:** adopted (SPEC-03)
 
 ## Train
 
@@ -612,7 +624,7 @@ X?", look here first. If X is missing, ask `po-fe`, who adds it as `proposed`.
 ## Uncertain prediction
 
 - **Definition:** A prediction with confidence strictly below the review
-  threshold. It goes to the review file and is counted on stderr.
+  threshold. `map` counts these on stderr; sort the draft by `Confidence` to find them.
 - **Code name:** "below confidence <F>" in the `map` stderr summary.
 - **Avoid:** "low-confidence" (relative, names no threshold); "uncertain
   guess".
@@ -663,7 +675,7 @@ A contract change needs a delta spec before its code names change.
 
 | # | Current term | Recommended / decided | Contract impact | What would change |
 |---|---|---|---|---|
-| 1 | `TransactionID` column | PO recommends a `Descriptor` column; reserve "transaction ID" for a real unique reference. **Not decided.** | **Yes.** Columns in the normalized CSV, merchant names file, draft and review file; the `map` missing-columns error | Readers in `txmap/cli.py` (accept `TransactionID` as an alias for a while, so users' existing files keep working); writers in `cli.py` and `banks.py`; all `*.example.csv` sample files; `tests/behaviour/` data and asserts; `tests/test_txmap.py`; README, ARCHITECTURE, CLAUDE.md, SPEC-00, SPEC-01; demo GIF |
+| 1 | `TransactionID` column | PO recommends a `Descriptor` column; reserve "transaction ID" for a real unique reference. **Not decided.** | **Yes.** Columns in the normalized CSV, merchant names file and draft; the `map` missing-columns error | Readers in `txmap/cli.py` (accept `TransactionID` as an alias for a while, so users' existing files keep working); writers in `cli.py` and `banks.py`; all `*.example.csv` sample files; `tests/behaviour/` data and asserts; `tests/test_txmap.py`; README, ARCHITECTURE, CLAUDE.md, SPEC-00, SPEC-01; demo GIF |
 | 2 | "Bank", `Bank` column, `--bank`, "bank id" | **Decided by the maintainer (2026-12-04):** Financial Institution (FI) and Financial Institution ID (FIID). Code names still to choose in the delta spec | **Yes.** `Bank` column in every CSV, `--bank` flag, error messages naming the bank | Column and flag names (accept the old ones as aliases for a while), `banks.py` internals, sample files, behaviour tests, all docs, demo GIF |
 | 3 | Labels, `labels.csv`, `LABELS` argument | **Decided by the maintainer (2026-12-04):** merchant name / merchant names file. File and argument names still to choose in the delta spec | **Yes.** `LABELS` argument, `labels.csv`, `labels.example.csv`, stderr text ("adding to your labels"), `eval` error text | File names, help text, error messages, `.gitignore`, behaviour tests, all docs, demo GIF |
 | 4 | Kind, `KIND` in `--model KIND:ARG` | **Decided by the maintainer (2026-12-04):** model type. Whether to rename `"kind"` inside model files is for the delta spec | **Yes** for help text and error messages; model files only if the JSON key changes (old files must still load) | `--model` help and errors, `constants.py` names, behaviour tests, docs |

@@ -41,7 +41,7 @@ You also speak up about the usability of the interface when you notice something
 ## What you look for
 
 - **Contract edges:** empty files, headers only, unknown banks, mixed banks, BOMs, quoted commas, unicode, duplicates, very long descriptors, bad `--model` values and their order, missing files, and exit codes (usage errors exit 2 before any file is read).
-- **Honest confidence:** rows below `--min-confidence` always reach the review file. Nothing below the threshold is hidden. LLM answers always land in review.
+- **Honest confidence:** every draft row carries its `Confidence`, and rows below `--min-confidence` are always counted on stderr. Nothing below the threshold is hidden. LLM answers are always below the default threshold.
 - **Usability of the interface:** flag anything awkward from a user's seat, such as inconsistent flag names, unclear `--help` text, error messages that don't name the bad input or say how to fix it, surprising defaults, or output that's hard to review. Report these as suggestions for `po-fe`. Don't change the contract yourself.
 - **No real data:** fixtures never contain real transaction data. Invent descriptors in realistic formats.
 
