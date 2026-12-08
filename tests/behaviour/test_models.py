@@ -10,7 +10,7 @@ from before files said their kind; fixture-other-kind.json claims a kind this
 txmap doesn't know. labels-conflict.csv names Dollarama differently from labels.csv.
 """
 
-from .helpers import REPO, BehaviourTest, cmd, merchants
+from .helpers import REPO, BehaviourTest, cmd, merchants, predictions
 
 DRAFT = REPO / "tests/behaviour/data/out/draft.csv"
 SUPPORTED = "claude-fable-5-2, claude-haiku-5-5, claude-opus-5-5, claude-sonnet-5-5"
@@ -114,7 +114,9 @@ class Models(BehaviourTest):
             "uv run txmap map tests/behaviour/data/normalized/all.csv --model nearest-neighbour:tests/behaviour/data/models/nearest_neighbour.json -o tests/behaviour/data/out/draft.csv"
         )
 
-        self.assertEqual((REPO / "tests/behaviour/data/out/draft-old.csv").read_bytes(), DRAFT.read_bytes())
+        self.assertEqual(
+            predictions("tests/behaviour/data/out/draft-old.csv"), predictions("tests/behaviour/data/out/draft.csv")
+        )
 
     def test_a_file_of_another_kind_is_rejected_with_the_value_to_use(self):
         result = cmd(

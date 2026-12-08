@@ -1,6 +1,6 @@
 # Architecture
 
-High-level pipeline: raw export from a financial institution (FI) → `normalize` → normalized CSV (`Bank,TransactionID,Date,Amount`) → `map` → draft (`Bank,TransactionID,MerchantName`). `TransactionID` is the raw descriptor, not an ID.
+High-level pipeline: raw export from a financial institution (FI) → `normalize` → normalized CSV (`Bank,TransactionID,Date,Amount`) → `map` → draft (`Bank,TransactionID,MerchantName,Confidence,SourceModel,Source`). `TransactionID` is the raw descriptor, not an ID.
 
 `train` turns your merchant names file into a model file. `map` runs a chain of
 models named with `--model KIND:ARG`, in the order given. `eval` scores the same
@@ -31,10 +31,8 @@ flowchart TD
     fallback -->|"0.0"| out
 
     cache[("llm-cache.json")] <-.-> claude
-    out["MerchantName + confidence"] --> draft["draft.csv<br/>(every row)"]
-    out -->|"confidence < 0.7"| review["review.csv<br/>(rows to check)"]
-    draft -->|"you review and fix"| labels["labels.csv<br/>(merchant names file)"]
-    review --> labels
+    out["MerchantName, Confidence,<br/>SourceModel, Source"] --> draft["draft.csv<br/>(every row; sort by Confidence)"]
+    draft -->|"you fix it"| labels["fixed draft<br/>(merchant names file)"]
     labels -->|"txmap train"| model[("nearest_neighbour.json")]
     model -.->|"--model nearest-neighbour:FILE"| nn
 ```
@@ -44,8 +42,11 @@ flowchart TD
 `map` sends each transaction through the models given with `--model`, in order.
 Each model either **answers** with a merchant name and a confidence, or
 **abstains** so the next model is asked. The first answer wins. If every model
-abstains, the fallback names the row. Anything below `--min-confidence`
-(default `0.7`) goes to the review file.
+abstains, the fallback names the row. Every draft row records the
+`Confidence`, the `SourceModel` (the `--model` value that answered, as typed, or
+`fallback`) and the `Source`. The chain sets `Prediction.source_model`, so models
+don't need to know their own `--model` value. `map` counts the distinct
+descriptors below `--min-confidence` (default `0.7`) on stderr.
 
 A typical chain is `--model nearest-neighbour:nearest_neighbour.json --model llm:claude-haiku-5-5`:
 
@@ -66,7 +67,7 @@ A typical chain is `--model nearest-neighbour:nearest_neighbour.json --model llm
    nearest-neighbour model before it, so it follows your naming style. Claude
    finishes words the FI cut off (`SUPERMARK` → `Supermarket`) and recognises
    brands (`GOOGLE *YouTube` → `YouTube`). Its answers get confidence `0.5`, so
-   they always land in the review file. If Claude refuses, it abstains.
+   they are always below the default `--min-confidence`. If Claude refuses, it abstains.
 4. **Fallback.** Title-case the cleaned key (confidence `0.0`).
 
 The nearest-neighbour model can only return merchants that already appear in

@@ -22,9 +22,10 @@ The demo runs the whole pipeline on the sample files that ship with the repo:
 1. **`normalize`** reads a TD export and a Meridian export, which have
    different formats, and combines them into one normalized CSV.
 2. **`train`** turns the sample merchant names into a nearest-neighbour model file.
-3. **`map`** gives each transaction a merchant name using that model. For
-   example, `MOBIL@  - 4361    _F` from TD and `POS Purchase Mobil 4361 Toronto Onca`
-   from Meridian both become `Mobil`.
+3. **`map`** gives each transaction a merchant name using that model, with a
+   confidence and the model that answered. For example, `MOBIL@  - 4361    _F`
+   from TD and `POS Purchase Mobil 4361 Toronto Onca` from Meridian both become
+   `Mobil`.
 4. **`eval`** scores the same model on held-out merchant names it wasn't trained
    on (`eval.example.csv`), broken down by how each name was found. `-v` lists
    each miss.
@@ -37,11 +38,11 @@ are merchants it has never seen, which is where adding
 ## How it works
 
 ```
-raw exports ──normalize──▶ normalized CSV ──map──▶ draft ──(you review)──▶ labels.csv
-                                              ▲                                   │
-                                              └── nearest_neighbour.json ◀─train──┘
+raw exports ──normalize──▶ normalized CSV ──map──▶ draft ──(you fix it)──▶ merchant names file
+                                              ▲                                      │
+                                              └── nearest_neighbour.json ◀──train────┘
 
-(`labels.csv` is your merchant names file.)
+(Your fixed draft is a merchant names file, such as `labels.csv`.)
 ```
 
 ### 1. `normalize`: raw exports to a normalized CSV
@@ -92,20 +93,28 @@ first answer wins. Both parts of a value are always required, and `llm` entries
 must come last. See [ARCHITECTURE.md](./ARCHITECTURE.md#the-chain-of-models) for
 how the chain of models works.
 
-**Output:** each row's FI and descriptor, with a predicted `MerchantName`:
+**Output:** a draft with one row per transaction: its FI and descriptor, the
+predicted `MerchantName`, and how it was predicted:
 
 ```csv
-Bank,TransactionID,MerchantName
-td,MOBIL@  - 4361    _F,Mobil
+Bank,TransactionID,MerchantName,Confidence,SourceModel,Source
+td,MOBIL@  - 4361    _F,Mobil,1.00,nearest-neighbour:nearest_neighbour.json,exact
+td,ZQXW HOLDINGS   _F,Zqxw Holdings,0.00,fallback,fallback
 ```
 
-This draft uses the same format as a merchant names file. Check the predictions,
-fix any that are wrong, then copy the rows into `txmap/data/out/labels.csv` (your
-merchant names file) and train again to teach the model. `txmap` never writes to
-`labels.csv` itself.
+- `Confidence` (0.00–1.00) is how sure the models are that the name is right.
+- `SourceModel` is the `--model` value that answered, exactly as you typed it,
+  or `fallback` when no model had an answer and the name was made from the
+  descriptor itself.
+- `Source` is how it was matched: `exact`, `exact-other-bank`, `similar`, `llm`
+  or `fallback`.
 
-The tool also reports descriptors it is unsure about. With `--review`, it writes
-just those to a separate review file so you know where to look.
+Sort the draft by `Confidence` and check the low rows first. `map` also counts the
+descriptors below `--min-confidence` (default `0.7`) on stderr. The draft is a
+merchant names file as it is (`train` and `eval` ignore the extra columns), so
+after fixing it you can train on it directly. See
+[Improving the model, round by round](#improving-the-model-round-by-round).
+`txmap` never writes to `labels.csv` itself.
 
 ### 4. `eval`: how well a chain of models does
 
@@ -115,6 +124,32 @@ trains, so **give it rows the models weren't trained on**, such as next month's
 merchant names before you add them. Scored on its own training data, a model
 looks nearly perfect and the number means nothing. `txmap/data/out/eval.example.csv` is a held-out sample for the shipped
 model.
+
+### Improving the model, round by round
+
+Each round, usually after adding a new month's exports to your normalized CSV:
+
+```sh
+# 1. Map with the current model
+uv run txmap map normalized.csv --model nearest-neighbour:model.json -o merchantmap.csv
+# 2. Fix merchantmap.csv: sort by Confidence and check the low rows first
+# 3. Score the model that made the draft against your fixes
+uv run txmap eval merchantmap.csv --model nearest-neighbour:model.json
+# accuracy: X% = the share of rows you didn't have to fix
+# 4. Teach the model your fixes
+uv run txmap train merchantmap.csv -o model.json
+```
+
+Then start the next round. Accuracy should go up from round to round.
+
+- **Run `eval` before `train`.** Once the model has been trained on
+  `merchantmap.csv`, scoring it on that same file gives nearly 100% and tells you nothing.
+- **Train on everything you've fixed so far.** `train` replaces the model, so
+  keep your normalized CSV cumulative (all months). Then the draft, and the
+  model trained on it, cover every round.
+- With a cumulative CSV, earlier rounds' rows are exact matches, so the accuracy
+  measures this round's labelling effort, not how the model does on merchants it
+  has never seen. Use a held-out file such as `eval.example.csv` for that.
 
 ### Merchant names file
 
@@ -166,12 +201,12 @@ Train a model from your merchant names (re-run this whenever you add some):
 uv run txmap train txmap/data/out/labels.csv -o txmap/data/models/nearest_neighbour.json
 ```
 
-Map transactions to merchant names, and save the uncertain ones for review:
+Map transactions to merchant names (every row gets a `Confidence`, so sort by it to find the ones to check):
 
 ```sh
 uv run txmap map txmap/data/normalized/all.csv \
   --model nearest-neighbour:txmap/data/models/nearest_neighbour.json \
-  -o txmap/data/out/draft.csv --review txmap/data/out/review.csv
+  -o txmap/data/out/draft.csv
 ```
 
 Add Claude after it to name descriptors with no close match (needs
@@ -181,7 +216,7 @@ Add Claude after it to name descriptors with no close match (needs
 uv run txmap map txmap/data/normalized/all.csv \
   --model nearest-neighbour:txmap/data/models/nearest_neighbour.json \
   --model llm:claude-haiku-5-5 \
-  -o txmap/data/out/draft.csv --review txmap/data/out/review.csv
+  -o txmap/data/out/draft.csv
 ```
 
 Check accuracy on merchant names the model wasn't trained on (`-v` lists the misses):

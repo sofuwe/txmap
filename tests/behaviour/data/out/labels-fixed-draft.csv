@@ -1,0 +1,15 @@
+Bank,TransactionID,MerchantName,Confidence,SourceModel,Source
+td,MOBIL@  - 4361    _F,Mobil,1.00,nearest-neighbour:tests/behaviour/data/models/nearest_neighbour.json,exact
+td,DOLLARAMA #1348   _F,Dollarama,1.00,nearest-neighbour:tests/behaviour/data/models/nearest_neighbour.json,exact
+td,DOLLARAMA #9999   _F,Dollarama,1.00,nearest-neighbour:tests/behaviour/data/models/nearest_neighbour.json,exact
+td,SHOPPERS DRUG M   _F,Shoppers Drug Mart,1.00,nearest-neighbour:tests/behaviour/data/models/nearest_neighbour.json,exact
+td,SHOPPERS DRUG MRT _F,Shoppers Drug Mart,0.99,nearest-neighbour:tests/behaviour/data/models/nearest_neighbour.json,similar
+td,ZQXW HOLDINGS   _F,Mystery Co,0.00,fallback,fallback
+td,ZQXW HOLDINGS   _F,Mystery Co,0.00,fallback,fallback
+td,MOBILE DEPOSIT,Mobile Deposit,0.86,nearest-neighbour:tests/behaviour/data/models/nearest_neighbour.json,similar
+meridiancu,POS Purchase Mobil 4361 Toronto Onca,Mobil,0.95,nearest-neighbour:tests/behaviour/data/models/nearest_neighbour.json,exact-other-bank
+meridiancu,POS Purchase Bulk Barn 123 Toronto Onca,Bulk Barn,1.00,nearest-neighbour:tests/behaviour/data/models/nearest_neighbour.json,exact
+meridiancu,POS Purchase Bulk Barn 476 Mississ,Bulk Barn,1.00,nearest-neighbour:tests/behaviour/data/models/nearest_neighbour.json,exact
+meridiancu,POS Purchase Bulk Bar Toronto Onca,Bulk Barn,0.99,nearest-neighbour:tests/behaviour/data/models/nearest_neighbour.json,similar
+meridiancu,e-Transfer Out,Interac e-Transfer,1.00,nearest-neighbour:tests/behaviour/data/models/nearest_neighbour.json,exact
+meridiancu,Payroll Deposit ACME,Payroll Deposit Acme,0.00,fallback,fallback

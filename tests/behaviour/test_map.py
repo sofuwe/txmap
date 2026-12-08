@@ -1,13 +1,13 @@
 """3. Map: `txmap map` names every row of a standard CSV using a trained model.
 
-The output is a labels draft (Bank,TransactionID,MerchantName): check it, fix
-what's wrong, and copy the rows into your labels to teach the model.
+The output is a labels draft (Bank,TransactionID,MerchantName,Confidence,SourceModel,Source):
+check it, fix what's wrong, and train on it to teach the model.
 """
 
 import csv
 import io
 
-from .helpers import REPO, BehaviourTest, cmd, merchants, review, rows
+from .helpers import DRAFT_HEADER, REPO, BehaviourTest, cmd, merchants, rows
 
 PRIVATE_LABELS = REPO / "txmap/data/out/labels.csv"
 
@@ -67,19 +67,20 @@ class Map(BehaviourTest):
 
         _, *draft = rows("tests/behaviour/data/out/draft.csv")
         _, *standard = rows("tests/behaviour/data/normalized/all.csv")
-        self.assertEqual([(bank, raw) for bank, raw, _ in draft], [(bank, raw) for bank, raw, *_ in standard])
+        self.assertEqual([(bank, raw) for bank, raw, *_ in draft], [(bank, raw) for bank, raw, *_ in standard])
 
     def test_draft_is_a_valid_labels_file(self):
-        """Accepting a draft as-is and training on it gives the same names back, all confidently."""
+        """Accepting a draft as-is, extra columns and all, and training on it gives the same names back, all confidently."""
         first = self.map_all()
         cmd("uv run txmap train tests/behaviour/data/out/draft.csv -o tests/behaviour/data/models/from-draft.json")
 
         cmd(
-            "uv run txmap map tests/behaviour/data/normalized/all.csv --model nearest-neighbour:tests/behaviour/data/models/from-draft.json -o tests/behaviour/data/out/draft-again.csv --review tests/behaviour/data/out/review.csv"
+            "uv run txmap map tests/behaviour/data/normalized/all.csv --model nearest-neighbour:tests/behaviour/data/models/from-draft.json -o tests/behaviour/data/out/draft-again.csv"
         )
 
         self.assertEqual(merchants("tests/behaviour/data/out/draft-again.csv"), first)
-        self.assertEqual(review("tests/behaviour/data/out/review.csv"), {})
+        _, *again = rows("tests/behaviour/data/out/draft-again.csv")
+        self.assertTrue(all(float(conf) >= 0.7 for _, _, _, conf, *_ in again), "nothing left to check")
 
     def test_without_an_output_path_it_writes_to_stdout(self):
         result = cmd(
@@ -87,8 +88,8 @@ class Map(BehaviourTest):
         )
 
         header, *body = csv.reader(io.StringIO(result.stdout))
-        self.assertEqual(header, ["Bank", "TransactionID", "MerchantName"])
-        self.assertIn(["td", "DOLLARAMA #1348   _F", "Dollarama"], body)
+        self.assertEqual(header, DRAFT_HEADER)
+        self.assertIn(["td", "DOLLARAMA #1348   _F", "Dollarama"], [row[:3] for row in body])
 
     def test_raw_bank_export_is_rejected_with_a_hint_to_normalize_first(self):
         result = cmd(
