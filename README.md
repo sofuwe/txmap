@@ -230,3 +230,7 @@ Add a sample export as `txmap/data/raw/<bank>.example.csv` and a few rows to
 `txmap/data/out/labels.example.csv`. Then regenerate the sample model with
 `uv run txmap train txmap/data/out/labels.example.csv -o txmap/data/models/nearest_neighbour.example.json`,
 and add a few held-out rows to `txmap/data/out/eval.example.csv`.
+
+## License
+
+[MIT](./LICENSE)
